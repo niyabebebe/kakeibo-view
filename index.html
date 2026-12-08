@@ -773,6 +773,26 @@ function callServer(name, args, ok, done) {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
+var WEB_VERSION = '53caf494651e'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+
+/**
+ * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
+ * version.json はキャッシュを使わずに取りに行く。
+ */
+function checkNewVersion() {
+  if (!WEB_VERSION || !window.fetch) return;
+  fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (v) {
+      if (!v || !v.version || v.version === WEB_VERSION) return;
+      var tried = '';
+      try { tried = sessionStorage.getItem('kakeibo-reload') || ''; } catch (e) {}
+      if (tried === v.version) return; // 読み込み直しても古いままなら繰り返さない
+      try { sessionStorage.setItem('kakeibo-reload', v.version); } catch (e) {}
+      location.reload();
+    })
+    .catch(function () {});
+}
 var CONFIG_KEY = 'kakeibo-config';
 
 /** 「…/exec?key=…」の URL を { api, key } にする。違う形なら null。 */
@@ -840,6 +860,7 @@ function start() {
   if (!c) { showSetup(''); return; }
   API = c.api; VIEW_KEY = c.key;
   loadRemote(false);
+  checkNewVersion();
 }
 
 document.getElementById('setup-save').onclick = function () {
@@ -853,6 +874,7 @@ document.getElementById('setup-save').onclick = function () {
   saveConfig(c);
   API = c.api; VIEW_KEY = c.key;
   loadRemote(false);
+  checkNewVersion();
 };
 
 document.getElementById('refresh').onclick = function () {
@@ -862,7 +884,10 @@ document.getElementById('refresh').onclick = function () {
 
 // アプリに戻ってきたとき、1分以上たっていたら読み込み直す（ホーム画面のアプリは引っぱって更新できないため）
 document.addEventListener('visibilitychange', function () {
-  if (document.visibilityState === 'visible' && API && Date.now() - (loadRemote.at || 0) > 60000) loadRemote(true);
+  if (document.visibilityState === 'visible' && API && Date.now() - (loadRemote.at || 0) > 60000) {
+    loadRemote(true);
+    checkNewVersion();
+  }
 });
 
 /* ---------- 下から出る画面 ---------- */
