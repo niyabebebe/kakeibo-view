@@ -113,6 +113,14 @@
   .cat-row[aria-pressed="true"] .cat-head { font-weight: 700; }
   .cat-row.dim .cat-bar { opacity: .35; }
 
+  .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+  .stat { background: var(--bg); border-radius: 10px; padding: 10px; min-width: 0; }
+  .stat-label { font-size: 12px; color: var(--text-2); }
+  .stat-value { font-size: 17px; font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cat-track.month { position: relative; }
+  .avg-line { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-3); border-radius: 1px; }
+  .month-note { color: var(--text-3); font-size: 12px; margin-left: 6px; }
+
   .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
   .chip { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px;
     padding: 6px 12px; font-size: 13px; cursor: pointer; font-family: inherit; }
@@ -261,6 +269,13 @@
   </section>
 
   <section class="card">
+    <h2>月ごとの支出（タップでその月へ）</h2>
+    <div class="stat-grid" id="month-stats"></div>
+    <div id="months"></div>
+    <div class="hint" id="months-hint"></div>
+  </section>
+
+  <section class="card">
     <h2>取引</h2>
     <div class="chips" id="chips"></div>
     <div id="list"></div>
@@ -315,6 +330,7 @@ function render() {
   renderBills();
   renderDaily(ym, spend);
   renderCats(spend);
+  renderMonths();
   renderList(monthTx);
 }
 
@@ -489,6 +505,47 @@ function renderCats(spend) {
       state.category = state.category === c ? null : c;
       state.reviewOnly = false; state.bill = null; state.uncatOnly = false;
       render();
+    };
+  });
+}
+
+/** 月ごとの支出・月平均・合計。平均は「今月を除いた、支出のある月」で出す（今月は途中なので） */
+function renderMonths() {
+  var sums = {};
+  TX.forEach(function (t) { if (isSpend(t)) sums[ymOf(t)] = (sums[ymOf(t)] || 0) + t.amount; });
+  var months = Object.keys(sums).sort().reverse();
+  var total = months.reduce(function (a, m) { return a + sums[m]; }, 0);
+  var done = months.filter(function (m) { return m < thisYm; });
+  var base = done.length ? done : months;
+  var avg = base.length ? base.reduce(function (a, m) { return a + sums[m]; }, 0) / base.length : 0;
+
+  var stat = function (label, value) {
+    return '<div class="stat"><div class="stat-label">' + label + '</div><div class="stat-value num">' + value + '</div></div>';
+  };
+  document.getElementById('month-stats').innerHTML =
+    stat('月平均', yen(avg)) + stat('合計', yen(total)) + stat('月数', months.length + 'か月');
+
+  var el = document.getElementById('months');
+  if (!months.length) { el.innerHTML = '<div class="empty">まだ支出がありません</div>'; return; }
+  var max = Math.max.apply(null, months.map(function (m) { return sums[m]; }).concat([avg]));
+  el.innerHTML = months.map(function (m) {
+    var on = m === state.ym;
+    var diff = sums[m] - avg;
+    var note = m === thisYm ? '途中' : (avg && done.length > 1 ? (diff >= 0 ? '平均より +' : '平均より −') + yen(Math.abs(diff)).slice(1) + '円' : '');
+    return '<button class="cat-row" aria-pressed="' + on + '" data-ym="' + m + '">' +
+      '<div class="cat-head"><span>' + (+m.slice(0, 4)) + '年' + (+m.slice(5, 7)) + '月' +
+      (note ? '<span class="month-note">' + note + '</span>' : '') + '</span>' +
+      '<span class="num">' + yen(sums[m]) + '</span></div>' +
+      '<div class="cat-track month"><div class="cat-bar" style="width:' + (sums[m] / max * 100) + '%"></div>' +
+      '<div class="avg-line" style="left:' + (avg / max * 100) + '%"></div></div></button>';
+  }).join('');
+  document.getElementById('months-hint').textContent = done.length
+    ? '月平均は今月を除いた' + done.length + 'か月分です。縦の線が平均の位置です'
+    : '月平均は今月の分だけです（先月以前のデータがまだありません）';
+  el.querySelectorAll('.cat-row').forEach(function (b) {
+    b.onclick = function () {
+      state.ym = b.getAttribute('data-ym'); resetFilters(); render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     };
   });
 }
