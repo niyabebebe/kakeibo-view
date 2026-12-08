@@ -113,6 +113,26 @@
   .cat-row[aria-pressed="true"] .cat-head { font-weight: 700; }
   .cat-row.dim .cat-bar { opacity: .35; }
 
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .cal-w { font-size: 11px; color: var(--text-3); text-align: center; padding-bottom: 2px; }
+  .cal-w.sun, .cal-d.sun .cal-n { color: #d03b3b; }
+  .cal-w.sat, .cal-d.sat .cal-n { color: var(--accent); }
+  .cal-d { position: relative; min-height: 50px; border: 0; border-radius: 8px; background: var(--bg); color: inherit;
+    font: inherit; padding: 4px 2px; cursor: pointer; display: flex; flex-direction: column; align-items: center;
+    justify-content: space-between; overflow: hidden; }
+  .cal-d .heat { position: absolute; inset: 0; background: var(--accent); pointer-events: none; }
+  .cal-n, .cal-a { position: relative; }
+  .cal-n { font-size: 12px; }
+  .cal-a { font-size: 10.5px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
+  .cal-d.empty-day { background: none; cursor: default; }
+  .cal-d.future { opacity: .4; }
+  .cal-d.today .cal-n { font-weight: 800; text-decoration: underline; }
+  .cal-d[aria-pressed="true"] { outline: 2px solid var(--text); outline-offset: -2px; }
+  .cal-detail { margin-top: 12px; }
+  .cal-detail-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: 700; padding: 4px 0; }
+  .cal-add { margin-top: 8px; width: 100%; min-height: 40px; border-radius: 10px; border: 1px dashed var(--border);
+    background: none; color: var(--text-2); font: inherit; font-size: 14px; cursor: pointer; }
+
   .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
   .stat { background: var(--bg); border-radius: 10px; padding: 10px; min-width: 0; }
   .stat-label { font-size: 12px; color: var(--text-2); }
@@ -252,6 +272,12 @@
     <button class="review-link" id="uncat-link" hidden></button>
   </section>
 
+  <section class="card">
+    <h2>カレンダー（日付をタップで内訳）</h2>
+    <div class="cal" id="cal"></div>
+    <div class="cal-detail" id="cal-detail"></div>
+  </section>
+
   <section class="card" id="bills-card">
     <h2>カードの引き落とし予定（タップで内訳）</h2>
     <div id="bills"></div>
@@ -298,7 +324,7 @@ var PAY_CASH = '現金';
 var CATEGORIES = [];
 var UNCAT = '未分類';
 
-var state = { ym: null, category: null, reviewOnly: false, bill: null, uncatOnly: false };
+var state = { ym: null, category: null, reviewOnly: false, bill: null, uncatOnly: false, day: null };
 var yen = function (n) { return '¥' + Math.round(n).toLocaleString('ja-JP'); };
 var pad = function (n) { return ('0' + n).slice(-2); };
 var ymOf = function (t) { return t.dt.slice(0, 7); };            // "2026/11"
@@ -327,6 +353,7 @@ function render() {
   var monthTx = TX.filter(function (t) { return ymOf(t) === ym; });
   var spend = monthTx.filter(isSpend);
   renderHero(ym, monthTx, spend);
+  renderCalendar(ym, monthTx);
   renderBills();
   renderDaily(ym, spend);
   renderCats(spend);
@@ -507,6 +534,61 @@ function renderCats(spend) {
       render();
     };
   });
+}
+
+/** カレンダー: 日ごとの支出額（濃いほど多い）。タップした日の取引を下に出す */
+function renderCalendar(ym, monthTx) {
+  var y = +ym.slice(0, 4), m = +ym.slice(5, 7);
+  var first = new Date(y, m - 1, 1).getDay();
+  var n = daysIn(ym);
+  var today = now.getFullYear() + '/' + pad(now.getMonth() + 1) + '/' + pad(now.getDate());
+  var sums = {};
+  monthTx.forEach(function (t) { if (isSpend(t)) { var d = t.dt.slice(0, 10); sums[d] = (sums[d] || 0) + t.amount; } });
+  var max = Math.max.apply(null, Object.keys(sums).map(function (k) { return sums[k]; }).concat([1]));
+  var short = function (v) {
+    return v >= 100000 ? Math.round(v / 10000) + '万' : v >= 10000 ? (Math.round(v / 1000) / 10) + '万' : v.toLocaleString('ja-JP');
+  };
+
+  var html = WEEK.map(function (w, i) { return '<div class="cal-w' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') + '">' + w + '</div>'; }).join('');
+  for (var i = 0; i < first; i++) html += '<div class="cal-d empty-day"></div>';
+  for (var d = 1; d <= n; d++) {
+    var key = ym + '/' + pad(d);
+    var dow = (first + d - 1) % 7;
+    var v = sums[key] || 0;
+    var cls = 'cal-d' + (dow === 0 ? ' sun' : dow === 6 ? ' sat' : '') + (key > today ? ' future' : '') + (key === today ? ' today' : '');
+    html += '<button class="' + cls + '" data-day="' + key + '" aria-pressed="' + (state.day === key) + '" aria-label="' + m + '月' + d + '日 ' + (v ? yen(v) : '支出なし') + '">' +
+      (v ? '<span class="heat" style="opacity:' + (0.12 + 0.5 * v / max).toFixed(2) + '"></span>' : '') +
+      '<span class="cal-n">' + d + '</span><span class="cal-a num">' + (v ? short(v) : '') + '</span></button>';
+  }
+  var el = document.getElementById('cal');
+  el.innerHTML = html;
+  el.querySelectorAll('button.cal-d').forEach(function (b) {
+    b.onclick = function () {
+      var k = b.getAttribute('data-day');
+      state.day = state.day === k ? null : k;
+      renderCalendar(ym, monthTx);
+    };
+  });
+
+  var det = document.getElementById('cal-detail');
+  if (!state.day || state.day.slice(0, 7) !== ym) { det.innerHTML = ''; return; }
+  var dayTx = monthTx.filter(function (t) { return t.dt.slice(0, 10) === state.day; })
+    .sort(function (a, b) { return a.dt < b.dt ? -1 : 1; });
+  var dd = new Date(y, m - 1, +state.day.slice(8, 10));
+  var out = '<div class="cal-detail-head"><span>' + m + '月' + dd.getDate() + '日（' + WEEK[dd.getDay()] + '）</span>' +
+    '<span class="num">' + yen(sums[state.day] || 0) + '</span></div>';
+  if (!dayTx.length) out += '<div class="empty">この日の取引はありません</div>';
+  dayTx.forEach(function (t) {
+    var plus = !isSpend(t);
+    out += '<div class="tx" data-id="' + esc(t.id) + '"><div class="tx-main"><div class="tx-store">' + esc(t.store || '店名不明') + '</div>' +
+      '<div class="tx-meta"><span class="num">' + esc(t.dt.slice(11)) + '</span><span>' + esc(isUncat(t) ? UNCAT : t.category) + '</span>' +
+      (plus ? '<span class="tag kind">' + esc(t.kind) + '</span>' : '') + (t.card ? '<span>' + esc(t.card) + '</span>' : '') + '</div></div>' +
+      '<div class="tx-right"><div class="tx-amount num' + (plus ? ' plus' : '') + '">' + (plus ? '+' : '') + yen(t.amount) + '</div></div></div>';
+  });
+  out += '<button class="cal-add" type="button" data-day="' + state.day + '">＋ この日に手入力で追加</button>';
+  det.innerHTML = out;
+  det.querySelectorAll('.tx').forEach(function (r) { r.onclick = function () { openEdit(r.getAttribute('data-id')); }; });
+  det.querySelector('.cal-add').onclick = function () { openAdd(state.day); };
 }
 
 /** 月ごとの支出・月平均・合計。平均は「今月を除いた、支出のある月」で出す（今月は途中なので） */
@@ -818,8 +900,9 @@ function cardChoices() {
 function pad2(n) { return ('0' + n).slice(-2); }
 
 /** ＋ボタン: 手入力 */
-function openAdd() {
+function openAdd(day) {
   var d = new Date();
+  if (typeof day === 'string' && /^\d{4}\/\d{2}\/\d{2}$/.test(day)) d = new Date(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10), 12, 0);
   var html =
     '<h3>手入力で追加</h3><div class="sub">現金で払ったものなど</div>' +
     '<div class="field">' + choicesHtml('kind', ['支出', '収入'], '支出') + '</div>' +
