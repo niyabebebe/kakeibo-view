@@ -705,7 +705,12 @@ function start() {
 
 document.getElementById('setup-save').onclick = function () {
   var c = parseDashboardUrl(document.getElementById('setup-url').value);
-  if (!c) { showSetup('URLの形が違います。…/exec?key=… の形のURLを貼ってください'); return; }
+  if (!c) {
+    var dev = /\/dev\?/.test(document.getElementById('setup-url').value);
+    showSetup(dev ? '…/dev?key=… はテスト用のURLなので使えません。ショートカットに入れている …/exec のURLの後ろに ?key=… を付けて貼ってください'
+      : 'URLの形が違います。…/exec?key=… の形のURLを貼ってください');
+    return;
+  }
   saveConfig(c);
   API = c.api; VIEW_KEY = c.key;
   loadRemote(false);
