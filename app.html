@@ -437,25 +437,50 @@ function render() {
   renderList(monthTx);
 }
 
-function renderHero(ym, monthTx, spend) {
-  var total = spend.reduce(function (a, t) { return a + t.amount; }, 0);
-  document.getElementById('total').textContent = yen(total);
-  document.querySelector('.hero-label').textContent = ym === thisYm ? '今月の支出' : ym > thisYm ? 'この月の支出（ここまでに入っている分）' : 'この月の支出';
+/**
+ * その月に出ていくお金の内訳 [{ group, amount }]。
+ *   カード: その月に引き落とされる金額（明細の金額を入れていればその金額。サブスク・分割払いの分も含む）
+ *   楽天ペイ・現金など: その月に払った金額
+ *   口座引き落とし: カード以外のサブスク・分割払い
+ */
+function monthOutItems(ym) {
+  var linked = linkedTxIds(), fixes = billFixes(), out = [];
+  TX.forEach(function (t) {
+    if (!isSpend(t) || linked[t.id]) return;
+    if (t.card) {
+      if (t.payDate && t.payDate.slice(0, 7) === ym && !((t.card + '|' + t.payDate) in fixes)) out.push({ group: 'カード', amount: t.amount });
+    } else if (ymOf(t) === ym) {
+      out.push({ group: t.payment === PAY_CASH ? '現金' : t.source === '楽天ペイ' ? '楽天ペイ' : t.source === 'PayPay' ? 'PayPay' : 'その他', amount: t.amount });
+    }
+  });
+  plannedItems().forEach(function (p) {
+    if (p.payDate.slice(0, 7) !== ym) return;
+    if (p.card) { if (!((p.card + '|' + p.payDate) in fixes)) out.push({ group: 'カード', amount: p.amount }); }
+    else out.push({ group: '口座引き落とし', amount: p.amount });
+  });
+  Object.keys(fixes).forEach(function (k) {
+    if (k.split('|')[1].slice(0, 7) === ym) out.push({ group: 'カード', amount: fixes[k] });
+  });
+  return out;
+}
 
-  var sub = [spend.length + '件'];
-  var prevYm = shiftYm(ym, -1);
-  var prevSpend = TX.filter(function (t) { return ymOf(t) === prevYm && isSpend(t); });
-  if (prevSpend.length) {
-    // 今月は「先月の同じ日まで」と比べる
-    var cutoff = ym === thisYm ? now.getDate() : 31;
-    var prevTotal = prevSpend.filter(function (t) { return +t.dt.slice(8, 10) <= cutoff; })
-      .reduce(function (a, t) { return a + t.amount; }, 0);
+function renderHero(ym, monthTx, spend) {
+  var items = monthOutItems(ym);
+  var sum = function (list) { return list.reduce(function (a, x) { return a + x.amount; }, 0); };
+  var total = sum(items);
+  document.getElementById('total').textContent = yen(total);
+  document.querySelector('.hero-label').textContent = (ym === thisYm ? '今月' : 'この月') + 'の出費（カードの引き落とし＋楽天ペイ・現金など）' +
+    (ym > thisYm ? '・ここまでに入っている分' : '');
+
+  // 内訳（カード → 楽天ペイ → 現金 → その他）
+  var by = {};
+  items.forEach(function (x) { by[x.group] = (by[x.group] || 0) + x.amount; });
+  var sub = ['カード', '楽天ペイ', 'PayPay', '現金', '口座引き落とし', 'その他'].filter(function (g) { return by[g]; })
+    .map(function (g) { return g + ' ' + yen(by[g]); });
+  var prevTotal = sum(monthOutItems(shiftYm(ym, -1)));
+  if (prevTotal) {
     var diff = total - prevTotal;
-    var label = ym === thisYm ? '先月の同じ日まで' : '先月';
-    sub.push(label + ' ' + yen(prevTotal) + '（' + (diff >= 0 ? '+' : '−') + yen(Math.abs(diff)).slice(1) + '円）');
-  }
-  if (ym === thisYm && spend.length) {
-    sub.push('1日あたり ' + yen(total / now.getDate()));
+    sub.push('先月 ' + yen(prevTotal) + '（' + (diff >= 0 ? '+' : '−') + yen(Math.abs(diff)).slice(1) + '円）');
   }
   document.getElementById('hero-sub').innerHTML = sub.map(function (s) { return '<span class="num">' + esc(s) + '</span>'; }).join('');
 
@@ -1471,7 +1496,7 @@ function callServer(name, args, ok, done) {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = 'dd68ca973e8b'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = 'c97a866d33ea'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
