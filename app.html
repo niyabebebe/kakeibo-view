@@ -1633,6 +1633,14 @@ function buildSummary() {
   return rows;
 }
 
+/** うまくいかなかったことをスプレッドシートの「ログ」シートに送る（失敗しても何もしない） */
+function logToServer(msg) {
+  try {
+    if (typeof google !== 'undefined' && google.script) { google.script.run.withFailureHandler(function () {}).logFromDashboard(VIEW_KEY, msg); return; }
+    if (API) fetch(API, { method: 'POST', body: JSON.stringify({ action: 'logFromDashboard', viewKey: VIEW_KEY, args: [msg] }) }).catch(function () {});
+  } catch (e) { /* 何もしない */ }
+}
+
 /** 画面を描いたあと、まとめシートを（変わっていれば）書き直す。結果は「◯月のお金」の下に小さく出す */
 function scheduleSummary() {
   var st = document.getElementById('summary-status');
@@ -1640,7 +1648,11 @@ function scheduleSummary() {
   clearTimeout(scheduleSummary.timer);
   scheduleSummary.timer = setTimeout(function () {
     var rows;
-    try { rows = buildSummary(); } catch (e) { say('Claude用まとめを作れませんでした: ' + (e && e.message ? e.message : e)); return; }
+    try { rows = buildSummary(); } catch (e) {
+      say('Claude用まとめを作れませんでした: ' + (e && e.message ? e.message : e));
+      logToServer('まとめを作れない: ' + (e && e.stack ? String(e.stack).slice(0, 400) : e));
+      return;
+    }
     var body = JSON.stringify(rows.filter(function (r) { return r[0] !== '更新'; }));
     if (body === scheduleSummary.last) return;
     var time = pad(new Date().getHours()) + ':' + pad(new Date().getMinutes());
@@ -1649,7 +1661,11 @@ function scheduleSummary() {
       scheduleSummary.last = body;
       say('Claude用まとめ（スプレッドシート）を書き出しました ' + time);
     };
-    var ng = function (err) { say('Claude用まとめを書き出せませんでした: ' + (err && err.message ? err.message : err)); };
+    var ng = function (err) {
+      var msg = err && err.message ? err.message : String(err);
+      say('Claude用まとめを書き出せませんでした: ' + msg);
+      logToServer('まとめの書き出し: ' + msg);
+    };
     say('Claude用まとめを書き出しています…');
     if (typeof google !== 'undefined' && google.script) {
       google.script.run.withSuccessHandler(ok).withFailureHandler(ng).saveSummaryFromDashboard(VIEW_KEY, rows);
@@ -1665,7 +1681,7 @@ function scheduleSummary() {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = 'baecc28cf4c8'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = 'a0527fa38da8'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
