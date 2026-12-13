@@ -435,6 +435,7 @@ function render() {
   renderCats(spend);
   renderMonths();
   renderList(monthTx);
+  scheduleSummary();
 }
 
 /**
@@ -1539,10 +1540,120 @@ function callServer(name, args, ok, done) {
     .catch(fail);
 }
 
+/* ---------- Claude 用のまとめシート ---------- */
+
+/** 家計簿の計算結果を、Claude などが読みやすい表にする */
+function buildSummary() {
+  var rows = [], add = function () { rows.push([].slice.call(arguments)); };
+  var md = function (d) { return (+d.slice(5, 7)) + '/' + (+d.slice(8, 10)); };
+  var ymLabel = function (ym) { return ym.slice(0, 4) + '年' + (+ym.slice(5, 7)) + '月'; };
+  add('家計簿のまとめ（家計簿アプリを開くたびに自動で書き直します。手で直しても上書きされます）');
+  add('更新', todayStr + ' ' + pad(new Date().getHours()) + ':' + pad(new Date().getMinutes()));
+  add('');
+  add('■ 数え方');
+  add('出費', 'カードは「引き落とされる月」で数える（使った月ではない）。楽天ペイ・現金などは払った月。');
+  add('土日', '引き落とし日が土日のときは翌営業日に引き落とされるが、ずれる前の月の分として数える。祝日は考えていない。');
+  add('給料', 'カードの引き落とし日より後に入る給料は、次の月の支払いに使う分として数える（例: ローソンの月末入金は翌月の分）。');
+  add('入金日', 'ローソン: 月の最終日（土日なら前の金曜）／YouTube: 25日（毎月入るとは限らない）／Amazonアソシエイト: 18日');
+  add('');
+
+  var acc = accountsInfo();
+  add('■ 口座残高');
+  if (acc) acc.list.forEach(function (a) { add(a.name, yen(a.balance), md(a.date) + '時点'); });
+  else add('（まだ入っていない）');
+  if (acc) add('合計', yen(acc.total));
+  add('');
+
+  add('■ 月ごとの見込み（今月から6か月先まで）', '入ってくる', '出ていく', acc ? '月末に残る見込み' : '入ってくる − 出ていく');
+  for (var i = 0; i <= 6; i++) {
+    var ym = shiftYm(thisYm, i), f = monthFlow(ym);
+    var outs = [];
+    f.fixed.forEach(function (x) { outs.push(x.card + ' ' + md(x.payDate) + '（明細の金額）' + yen(x.amount)); });
+    if (f.cardBuy) outs.push('カードの買い物 ' + yen(f.cardBuy));
+    if (f.subs) outs.push('サブスク ' + yen(f.subs));
+    if (f.inst) outs.push('分割払い ' + yen(f.inst));
+    if (f.other) outs.push('楽天ペイ・現金など ' + yen(f.other));
+    var ins = Object.keys(f.income).map(function (k) { return k + ' ' + yen(f.income[k]); });
+    add(ymLabel(ym), yen(f.incomeTotal) + (ins.length ? '（' + ins.join('、') + '）' : '（給料がまだ入っていない）'),
+      yen(f.out) + (outs.length ? '（' + outs.join('、') + '）' : ''), f.end < 0 ? '−' + yen(-f.end) + '（足りない）' : yen(f.end));
+  }
+  if (acc) add('', '', '', acc && thisYm === acc.asOf.slice(0, 7) ? '今月は ' + md(acc.asOf) + ' の残高から、それより後の分だけ足し引き' : '');
+  add('注意', 'まだ入れていない給料は0円で計算している（先の月の「足りない」は給料が入る前の数字）。カードの買い物も、まだ使っていない分は入っていない。');
+  add('');
+
+  add('■ これまでの収入（入金日の月で集計）');
+  for (var q = 0; q <= 5; q++) {
+    var im = shiftYm(thisYm, -q), src = {};
+    TX.forEach(function (t) { if (t.kind === '収入' && ymOf(t) === im) src[t.store || '収入'] = (src[t.store || '収入'] || 0) + t.amount; });
+    var ks = Object.keys(src);
+    if (ks.length) add(ymLabel(im), ks.map(function (k) { return k + ' ' + yen(src[k]); }).join('、'));
+  }
+  add('');
+
+  add('■ サブスク', '金額', '支払い方法', '期間');
+  plans().subs.forEach(function (p) {
+    add(p.name, yen(p.amount) + '/' + (p.cycle === '毎年' ? '年（' + p.month + '月）' : '月') + '・' + p.day + '日',
+      payLabel(p.payment).replace('💳 ', ''), (p.start || '前から') + '〜' + (p.end || ''));
+  });
+  if (!plans().subs.length) add('（なし）');
+  add('');
+
+  add('■ 分割払い', '内容', '支払い方法', '期間・残り');
+  plans().inst.forEach(function (p) {
+    var amts = instAmounts(p), left = 0;
+    amts.forEach(function (a, k) { if (shiftYm(p.first, k) >= thisYm) left += a; });
+    add(p.name, instSummary(p), payLabel(p.payment).replace('💳 ', ''),
+      p.first + '〜' + shiftYm(p.first, p.count - 1) + '・残り ' + yen(left));
+  });
+  if (!plans().inst.length) add('（なし）');
+  add('');
+
+  add('■ 過去の月ごとの出費（数え方は上と同じ）', '合計', '内訳', '使ったもののカテゴリ（使った月で集計）');
+  for (var j = 0; j <= 5; j++) {
+    var m = shiftYm(thisYm, -j);
+    if (m < firstYmOf()) break;
+    var items = monthOutItems(m), by = {}, tot = 0;
+    items.forEach(function (x) { by[x.group] = (by[x.group] || 0) + x.amount; tot += x.amount; });
+    var cats = {};
+    TX.filter(function (t) { return ymOf(t) === m; }).concat(planTx(m)).forEach(function (t) {
+      if (countsAsSpend(t)) cats[t.category] = (cats[t.category] || 0) + t.amount;
+    });
+    add(ymLabel(m) + (m === thisYm ? '（途中）' : ''), yen(tot),
+      Object.keys(by).map(function (g) { return g + ' ' + yen(by[g]); }).join('、'),
+      Object.keys(cats).sort(function (a, b) { return cats[b] - cats[a]; }).map(function (c) { return c + ' ' + yen(cats[c]); }).join('、'));
+  }
+  add('');
+  add('■ ほかのシート');
+  add('取引', '1件ずつの記録（日時・店名・金額・種別・カテゴリ・支払い方法）。種別が「削除」の行は数えない。読み取り文の列はスクショやメールの元の文章。');
+  add('カード', 'カードの締め日・引き落とし日');
+  add('サブスク／分割払い', '毎月決まって出ていくお金の設定');
+  add('引き落とし額', 'カードの明細で確定した引き落とし額（計算の代わりに使う）');
+  add('口座残高', 'ある日の口座の残高');
+  return rows;
+}
+
+/** 画面を描いたあと、まとめシートを（変わっていれば）書き直す。失敗しても何も言わない */
+function scheduleSummary() {
+  clearTimeout(scheduleSummary.timer);
+  scheduleSummary.timer = setTimeout(function () {
+    var rows;
+    try { rows = buildSummary(); } catch (e) { return; }
+    var body = JSON.stringify(rows.filter(function (r) { return r[0] !== '更新'; }));
+    if (body === scheduleSummary.last) return;
+    var send = function () { scheduleSummary.last = body; };
+    if (typeof google !== 'undefined' && google.script) {
+      google.script.run.withSuccessHandler(send).withFailureHandler(function () {}).saveSummaryFromDashboard(VIEW_KEY, rows);
+    } else if (API) {
+      fetch(API, { method: 'POST', body: JSON.stringify({ action: 'saveSummaryFromDashboard', viewKey: VIEW_KEY, args: [rows] }) })
+        .then(function (r) { return r.json(); }).then(function (res) { if (res.ok) send(); }).catch(function () {});
+    }
+  }, 3000);
+}
+
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '32108effef39'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '00a0739f1f7f'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
