@@ -243,7 +243,7 @@
   .sheet h3 { font-size: 17px; margin: 0 0 2px; }
   .sheet .sub { font-size: 13px; color: var(--text-2); margin-bottom: 8px; }
   .field { margin-top: 16px; }
-  .field > label, .field > .label { display: block; font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+  .field > label, .field > .label, .field .sublabel { display: block; font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
   .input {
     width: 100%; font: inherit; font-size: 16px; color: var(--text); background: var(--bg);
     border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
@@ -650,12 +650,46 @@ function cardBilling(day, card) {
   return { payDate: shiftWeekend(py, pm, Math.min(card.payDay, new Date(py, pm, 0).getDate())), cycle: cy + '/' + pad(cm) };
 }
 
-/** 分割払いの各回の金額（端数は1回目に入れる） */
+/**
+ * 分割払いの手数料。
+ *   なし: 0
+ *   年率: 実質年率から元利均等で計算した見込み（1・2回払いは手数料なし）。明細と違うときは「金額」で直す
+ *   金額: 入れた金額そのまま
+ */
+function instFee(p) {
+  if (p.feeMode === '金額') return Math.max(0, p.fee || 0);
+  if (p.feeMode !== '年率' || p.count <= 2 || !(p.rate > 0)) return 0;
+  var r = p.rate / 100 / 12, n = p.count;
+  var perPay = r / (1 - Math.pow(1 + r, -n));
+  return Math.round(p.total * (perPay * n - 1));
+}
+
+/**
+ * 分割払いの各回の金額。（総額＋手数料）を回数で割り、割り切れない端数は1回目に入れる。
+ * 「1回目の金額」を入れたときは1回目をその金額にして、残りを2回目以降で割る（端数は最後の回）。
+ */
 function instAmounts(p) {
-  var base = Math.floor(p.total / p.count);
+  var n = Math.max(1, p.count || 1);
+  var sum = (p.total || 0) + instFee(p);
   var out = [];
-  for (var k = 0; k < p.count; k++) out.push(k === 0 ? p.total - base * (p.count - 1) : base);
+  if (p.firstAmount > 0 && n > 1 && p.firstAmount < sum) {
+    var rest = sum - p.firstAmount, b = Math.floor(rest / (n - 1));
+    out.push(p.firstAmount);
+    for (var i = 1; i < n; i++) out.push(i === n - 1 ? rest - b * (n - 2) : b);
+    return out;
+  }
+  var base = Math.floor(sum / n);
+  for (var k = 0; k < n; k++) out.push(k === 0 ? sum - base * (n - 1) : base);
   return out;
+}
+
+/** 「毎月 ¥4,000（1回目 ¥4,020）」のような説明 */
+function instSummary(p) {
+  var a = instAmounts(p), fee = instFee(p);
+  var later = a.length > 1 ? a[1] : a[0];
+  var txt = (a.length > 1 && a[0] !== later ? '1回目 ' + yen(a[0]) + '、2回目から ' + yen(later) : '毎回 ' + yen(later)) + ' × ' + a.length + '回';
+  if (a.length > 2 && a[a.length - 1] !== later) txt += '（最後 ' + yen(a[a.length - 1]) + '）';
+  return txt + (fee ? '・手数料 ' + yen(fee) + '・支払総額 ' + yen(p.total + fee) : '・手数料なし');
 }
 
 /** 分割払いにした取引（一括の金額は引き落とし予定に入れない） */
@@ -805,8 +839,9 @@ function openPlans() {
     var left = amts.slice(paid).reduce(function (a, v) { return a + v; }, 0);
     html += '<button class="plan-row" data-act="edit-inst" data-i="' + i + '"><div><div class="plan-name">' + esc(p.name) + '</div>' +
       '<div class="plan-meta">' + p.count + '回・' + esc(p.first) + '〜' + esc(last) + '・' + esc(payLabel(p.payment)) +
-      (left ? '・残り' + yen(left) : '・払い終わり') + '</div></div>' +
-      '<div class="plan-amt num">' + yen(amts[amts.length - 1]) + '/月</div></button>';
+      (left ? '・残り' + yen(left) : '・払い終わり') + '</div>' +
+      '<div class="plan-meta num">' + esc(instSummary(p)) + '</div></div>' +
+      '<div class="plan-amt num">' + yen(amts.length > 1 ? amts[1] : amts[0]) + '/月</div></button>';
   });
   html += '<button class="small-btn" data-act="add-inst" type="button" style="margin-top:8px">＋ 分割払いを追加</button>';
   html += '<div class="actions"><button class="btn" data-act="close">閉じる</button></div>';
@@ -843,32 +878,50 @@ function openSubForm(p) {
 function openInstForm(p) {
   p = p || {};
   p = { id: p.id || '', name: p.name || '', total: p.total || '', count: p.count || 3, first: p.first || shiftYm(thisYm, 1),
-    payment: p.payment || (CARDS.length ? CARDS[0].name : PAY_BANK), day: p.day || 27, txId: p.txId || '' };
+    payment: p.payment || (CARDS.length ? CARDS[0].name : PAY_BANK), day: p.day || 27, txId: p.txId || '',
+    feeMode: p.feeMode || 'なし', rate: p.rate === undefined || p.rate === '' ? 15 : p.rate, fee: p.fee || '', firstAmount: p.firstAmount || '' };
+  var feeItems = [{ value: 'なし', label: '手数料なし' }, { value: '年率', label: 'あり（年率で計算）' }, { value: '金額', label: 'あり（金額を入れる）' }];
   var html =
     '<h3>' + (p.id ? '分割払いを変更' : '分割払いを追加') + '</h3>' +
     (p.txId ? '<div class="sub">この買い物は一括ではなく、下の回数で引き落とし予定に入れます</div>' : '') +
     '<div class="field"><label for="f-name">名前</label><input class="input" id="f-name" value="' + esc(p.name) + '" placeholder="例: iPhone、ノートPC" autocomplete="off"></div>' +
-    '<div class="field"><label for="f-total">総額（円）</label><input class="input big num" id="f-total" inputmode="numeric" pattern="[0-9]*" value="' + esc(p.total) + '" placeholder="0" autocomplete="off"></div>' +
+    '<div class="field"><label for="f-total">買った金額（手数料を入れない額）</label><input class="input big num" id="f-total" inputmode="numeric" pattern="[0-9]*" value="' + esc(p.total) + '" placeholder="0" autocomplete="off"></div>' +
     '<div class="field"><span class="label">回数・1回目の支払い月</span><div class="row2">' +
-    '<input class="input num" id="f-count" inputmode="numeric" pattern="[0-9]*" value="' + p.count + '" placeholder="回数">' + monthInput('f-first', p.first) + '</div>' +
-    '<div class="preview num" id="inst-preview"></div></div>' +
+    '<input class="input num" id="f-count" inputmode="numeric" pattern="[0-9]*" value="' + p.count + '" placeholder="回数">' + monthInput('f-first', p.first) + '</div></div>' +
+    '<div class="field"><span class="label">分割の手数料</span>' + choicesHtml('feeMode', feeItems, p.feeMode) +
+    '<div id="w-rate" style="margin-top:8px"><label class="sublabel" for="f-rate">実質年率（%・カードの分割はだいたい15%）</label>' +
+    '<input class="input num" id="f-rate" inputmode="decimal" value="' + esc(p.rate) + '"></div>' +
+    '<div id="w-fee" style="margin-top:8px"><label class="sublabel" for="f-fee">手数料の合計（円・明細に書いてある額）</label>' +
+    '<input class="input num" id="f-fee" inputmode="numeric" pattern="[0-9]*" value="' + esc(p.fee) + '" placeholder="0"></div></div>' +
+    '<div class="field"><label for="f-first-amount">1回目の金額（カードの明細と違うときだけ入れる）</label>' +
+    '<input class="input num" id="f-first-amount" inputmode="numeric" pattern="[0-9]*" value="' + esc(p.firstAmount) + '" placeholder="空なら自動で計算" autocomplete="off"></div>' +
+    '<div class="preview num" id="inst-preview"></div>' +
     '<div class="field"><span class="label">支払い方法</span>' + choicesHtml('payment', planPayChoices(), p.payment) + '</div>' +
     '<div class="field"><label for="f-day">支払日（カード以外のとき。カードはカードの引き落とし日）</label>' +
     '<input class="input num" id="f-day" inputmode="numeric" pattern="[0-9]*" value="' + p.day + '"></div>' +
     '<div class="actions">' + (p.id ? '<button class="btn danger" data-act="delete-plan">削除</button>' : '') +
     '<button class="btn" data-act="' + (p.txId && !p.id ? 'close' : 'back-plans') + '">' + (p.txId && !p.id ? 'やめる' : '戻る') + '</button>' +
     '<button class="btn primary" data-act="save-plan">保存</button></div>';
-  openSheet(html, { mode: 'plan', type: 'inst', plan: p });
   var upd = function () {
-    var total = +document.getElementById('f-total').value.replace(/[^\d]/g, '') || 0;
-    var count = Math.max(1, Math.min(120, +document.getElementById('f-count').value.replace(/[^\d]/g, '') || 1));
-    var a = instAmounts({ total: total, count: count });
-    document.getElementById('inst-preview').textContent = total ?
-      '毎月 ' + yen(a[a.length - 1]) + (a[0] !== a[a.length - 1] ? '（1回目だけ ' + yen(a[0]) + '）' : '') + ' × ' + count + '回' : '';
+    var q = readInstForm();
+    document.getElementById('w-rate').hidden = q.feeMode !== '年率';
+    document.getElementById('w-fee').hidden = q.feeMode !== '金額';
+    document.getElementById('inst-preview').textContent = q.total ? instSummary(q) +
+      (q.feeMode === '年率' && q.count <= 2 ? '（1・2回払いは手数料がかからないことが多いので0円にしています）' : '') : '';
   };
-  document.getElementById('f-total').oninput = upd;
-  document.getElementById('f-count').oninput = upd;
+  openSheet(html, { mode: 'plan', type: 'inst', plan: p, onChange: upd });
+  ['f-total', 'f-count', 'f-rate', 'f-fee', 'f-first-amount'].forEach(function (id) { document.getElementById(id).oninput = upd; });
   upd();
+}
+
+/** 分割払いの入力欄を読む */
+function readInstForm() {
+  var num = function (id) { return +document.getElementById(id).value.replace(/[^\d]/g, '') || 0; };
+  var rate = parseFloat(document.getElementById('f-rate').value.replace(/[^\d.]/g, ''));
+  return {
+    total: num('f-total'), count: Math.max(1, Math.min(120, num('f-count') || 1)),
+    feeMode: chosen('feeMode') || 'なし', rate: isNaN(rate) ? 15 : rate, fee: num('f-fee'), firstAmount: num('f-first-amount'),
+  };
 }
 
 function savePlan(btn) {
@@ -881,9 +934,11 @@ function savePlan(btn) {
     if (!item.name) { alert('名前を入れてください'); return; }
     if (!item.amount) { alert('金額を入れてください'); return; }
   } else {
-    item = { id: st.plan.id || '', name: document.getElementById('f-name').value.trim(), total: num('f-total'),
-      count: num('f-count') || 1, first: monthValue('f-first'), payment: chosen('payment') || PAY_BANK,
-      day: num('f-day') || 27, txId: st.plan.txId || '' };
+    var q = readInstForm();
+    item = { id: st.plan.id || '', name: document.getElementById('f-name').value.trim(), total: q.total,
+      count: q.count, first: monthValue('f-first'), payment: chosen('payment') || PAY_BANK,
+      day: num('f-day') || 27, txId: st.plan.txId || '', feeMode: q.feeMode, rate: q.rate, fee: q.fee, firstAmount: q.firstAmount };
+    if (q.feeMode === '金額' && !q.fee) { alert('手数料の金額を入れてください'); return; }
     if (!item.name) { alert('名前を入れてください'); return; }
     if (!item.total) { alert('総額を入れてください'); return; }
     if (!item.first) { alert('1回目の支払い月を入れてください'); return; }
@@ -1166,7 +1221,7 @@ function callServer(name, args, ok, done) {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = 'c4a0a94e8312'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '6932a2d3554a'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
@@ -1436,6 +1491,7 @@ document.getElementById('sheet').addEventListener('click', function (e) {
   var c = e.target.closest('.choice');
   if (c) {
     c.parentNode.querySelectorAll('.choice').forEach(function (b) { b.setAttribute('aria-pressed', b === c); });
+    if (sheetState && sheetState.onChange) sheetState.onChange();
     return;
   }
   var a = e.target.closest('[data-act]');
