@@ -846,6 +846,31 @@ function incomeFlowYm(day) {
   return bestYm;
 }
 
+/**
+ * ローソンの給料の見込み（Googleカレンダーのシフトから。GAS の Shift.gs が計算）。
+ * その月のローソンの入金をまだ入れていない月だけ使う。入れたらそちらが優先。
+ */
+var SHIFT_SRC = 'ローソン';
+function shiftInfo(ym) {
+  var s = plans().shifts;
+  if (!s || !s.months) return null;
+  for (var i = 0; i < s.months.length; i++) if (s.months[i].ym === ym) return s.months[i];
+  return null;
+}
+function salaryEntered(src, ym) {
+  return TX.some(function (t) { return t.kind === '収入' && t.store === src && ymOf(t) === ym; });
+}
+function shiftEstimates() {
+  var s = plans().shifts;
+  if (!s || !s.months) return [];
+  return s.months.filter(function (m) { return m.amount > 0 && !salaryEntered(SHIFT_SRC, m.ym); })
+    .map(function (m) { return { ym: m.ym, day: salaryDate(SHIFT_SRC, m.ym), amount: m.amount, info: m }; });
+}
+function shiftNote(m) {
+  var md = function (d) { return (+d.slice(5, 7)) + '/' + (+d.slice(8, 10)); };
+  return md(m.from) + '〜' + md(m.to) + 'のシフト ' + m.shifts + '回・' + m.hours + '時間 × ' + m.hourly.toLocaleString('ja-JP') + '円';
+}
+
 /** サブスクは何か月先まで取引として出すか */
 var SUB_AHEAD_MONTHS = 6;
 
@@ -895,6 +920,14 @@ function rawFlow(ym, after) {
       if (t.payDate && billYm(t.card, t.payDate) === ym && later(t.payDate) && !((t.card + '|' + t.payDate) in fixes)) cardBuy += t.amount;
     } else if (ymOf(t) === ym && later(day)) other += t.amount;
   });
+  var shiftEst = [];
+  shiftEstimates().forEach(function (e) {
+    if (incomeFlowYm(e.day) !== ym || !later(e.day)) return;
+    var k = SHIFT_SRC + '（' + (+e.day.slice(5, 7)) + '/' + (+e.day.slice(8, 10)) + '入金・シフトから見込み）';
+    income[k] = (income[k] || 0) + e.amount;
+    incomeTotal += e.amount;
+    shiftEst.push({ label: k, est: e });
+  });
   plannedItems().forEach(function (p) {
     if (p.billYm !== ym || !later(p.payDate)) return;
     if (p.card && (p.card + '|' + p.payDate) in fixes) return;
@@ -907,7 +940,7 @@ function rawFlow(ym, after) {
   fixed.sort(function (a, b) { return a.payDate < b.payDate ? -1 : 1; });
   var fixedTotal = fixed.reduce(function (a, f) { return a + f.amount; }, 0);
   var out = cardBuy + other + subs + inst + fixedTotal;
-  return { income: income, incomeTotal: incomeTotal, cardBuy: cardBuy, other: other, subs: subs, inst: inst,
+  return { income: income, incomeTotal: incomeTotal, shiftEst: shiftEst, cardBuy: cardBuy, other: other, subs: subs, inst: inst,
     fixed: fixed, out: out, net: incomeTotal - out };
 }
 
@@ -957,7 +990,14 @@ function renderFlow(ym) {
   }
   html += row('head', '入ってくる', f.incomeTotal);
   Object.keys(f.income).sort(function (a, b) { return f.income[b] - f.income[a]; })
-    .forEach(function (k) { html += row('item', k, f.income[k]); });
+    .forEach(function (k) {
+      html += row('item', k, f.income[k]);
+      f.shiftEst.forEach(function (s) {
+        if (s.label === k) html += '<div class="flow-row item" style="padding-left:24px;font-size:12px"><span>' + esc(shiftNote(s.est.info)) + '</span></div>';
+      });
+    });
+  var se = plans().shifts;
+  if (se && se.error) html += '<div class="flow-row item" style="font-size:12px"><span>' + esc(se.error) + '</span></div>';
   html += row('head', '出ていく', f.out);
   f.fixed.forEach(function (x) {
     html += row('item', '💳 ' + x.card + ' ' + (+x.payDate.slice(5, 7)) + '/' + (+x.payDate.slice(8, 10)) + '（明細の金額）', x.amount);
@@ -1050,7 +1090,7 @@ function openSalary() {
     '<input class="input big num" id="f-amount" inputmode="numeric" pattern="[0-9]*" placeholder="0" autocomplete="off"></div>' +
     '<div class="field"><label for="f-date">入金日（入金元を選ぶと自動で入ります）</label>' +
     '<input class="input" type="date" id="f-date" value="' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '">' +
-    '<div class="sub" id="salary-hint" style="margin-top:6px"></div></div>' +
+    '<div class="sub" id="salary-hint" style="margin-top:6px;white-space:pre-line"></div></div>' +
     '<div class="actions"><button class="btn" data-act="close">やめる</button><button class="btn primary" data-act="save-salary">入れる</button></div>';
   var ym = state.ym || thisYm;
   var lastSrc = null;
@@ -1061,8 +1101,13 @@ function openSalary() {
       lastSrc = src;
       var sd = salaryDate(src, ym);
       if (sd) el.value = sd.replace(/\//g, '-');
+      var si = src === SHIFT_SRC ? shiftInfo(ym) : null, amt = document.getElementById('f-amount');
+      if (si && si.amount > 0 && !amt.value) { amt.value = si.amount; amt.dataset.auto = '1'; }
+      else if (amt.dataset.auto) { amt.value = ''; delete amt.dataset.auto; }
+      if (si && si.amount > 0) upd.shift = 'シフトからの見込み: ' + yen(si.amount) + '（' + shiftNote(si) + '）。明細の金額がわかったら直してください。';
+      else upd.shift = '';
     }
-    document.getElementById('salary-hint').textContent = salaryHint(src, el.value.replace(/-/g, '/'));
+    document.getElementById('salary-hint').textContent = salaryHint(src, el.value.replace(/-/g, '/')) + (upd.shift ? '\n' + upd.shift : '');
   };
   openSheet(html, { mode: 'salary', onChange: upd });
   document.getElementById('f-date').onchange = upd;
@@ -1556,6 +1601,7 @@ function buildSummary() {
   add('土日', '引き落とし日が土日のときは翌営業日に引き落とされるが、ずれる前の月の分として数える。祝日は考えていない。');
   add('給料', 'カードの引き落とし日より後に入る給料は、次の月の支払いに使う分として数える（例: ローソンの月末入金は翌月の分）。');
   add('入金日', 'ローソン: 月の最終日（土日なら前の金曜）／YouTube: 25日（毎月入るとは限らない）／Amazonアソシエイト: 18日');
+  add('ローソンの見込み', 'Googleカレンダーの「ローソン」の予定の時間 × 時給1,120円（7時間以上のシフトは45分休憩を引く）。締め日は15日（前の月の16日〜その月の15日の分を月末に受け取る）。実際の入金を入れた月はそちらを使う。');
   add('');
 
   var acc = accountsInfo();
@@ -1579,7 +1625,14 @@ function buildSummary() {
       yen(f.out) + (outs.length ? '（' + outs.join('、') + '）' : ''), f.end < 0 ? '−' + yen(-f.end) + '（足りない）' : yen(f.end));
   }
   if (acc) add('', '', '', acc && thisYm === acc.asOf.slice(0, 7) ? '今月は ' + md(acc.asOf) + ' の残高から、それより後の分だけ足し引き' : '');
-  add('注意', 'まだ入れていない給料は0円で計算している（先の月の「足りない」は給料が入る前の数字）。カードの買い物も、まだ使っていない分は入っていない。');
+  var sh = plans().shifts;
+  add('■ ローソンの給料（シフトから見込み）', '見込み', '期間・時間', '入金日');
+  if (sh && sh.error) add('（カレンダーを読めていない）', sh.error);
+  else if (sh && sh.months) sh.months.forEach(function (m) {
+    var got = salaryEntered(SHIFT_SRC, m.ym);
+    add(ymLabel(m.ym) + 'の給料', yen(m.amount) + (got ? '（実際の入金を入力済みなのでそちらを使う）' : ''), shiftNote(m), md(salaryDate(SHIFT_SRC, m.ym)));
+  });
+  add('注意', 'カレンダーにまだ入れていないシフトの分は入っていない。YouTube・Amazonアソシエイトなど、まだ入れていない給料は0円で計算している（先の月の「足りない」は給料が入る前の数字）。カードの買い物も、まだ使っていない分は入っていない。');
   add('');
 
   add('■ これまでの収入（入金日の月で集計）');
@@ -1681,7 +1734,7 @@ function scheduleSummary() {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = 'a0527fa38da8'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '21d6a7464a73'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
