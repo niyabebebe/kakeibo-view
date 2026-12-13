@@ -405,6 +405,7 @@ function daysIn(ym) { return new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDa
 
 var now = new Date();
 var thisYm = now.getFullYear() + '/' + pad(now.getMonth() + 1);
+var LAST_YM = shiftYm(thisYm, 24); // 先の月は2年先まで見られる（引き落とし・サブスク・分割払いの予定）
 function firstYmOf() { return (TX || []).reduce(function (a, t) { var y = ymOf(t); return y < a ? y : a; }, thisYm); }
 state.ym = thisYm;
 
@@ -414,9 +415,9 @@ function render() {
   var mi = document.getElementById('month-input');
   mi.value = ym.replace('/', '-');
   mi.min = firstYmOf().replace('/', '-');
-  mi.max = thisYm.replace('/', '-');
+  mi.max = LAST_YM.replace('/', '-');
   document.getElementById('prev').disabled = ym <= firstYmOf();
-  document.getElementById('next').disabled = ym >= thisYm;
+  document.getElementById('next').disabled = ym >= LAST_YM;
 
   var monthTx = TX.filter(function (t) { return ymOf(t) === ym; });
   var spend = monthTx.filter(isSpend);
@@ -433,7 +434,7 @@ function render() {
 function renderHero(ym, monthTx, spend) {
   var total = spend.reduce(function (a, t) { return a + t.amount; }, 0);
   document.getElementById('total').textContent = yen(total);
-  document.querySelector('.hero-label').textContent = ym === thisYm ? '今月の支出' : 'この月の支出';
+  document.querySelector('.hero-label').textContent = ym === thisYm ? '今月の支出' : ym > thisYm ? 'この月の支出（ここまでに入っている分）' : 'この月の支出';
 
   var sub = [spend.length + '件'];
   var prevYm = shiftYm(ym, -1);
@@ -916,7 +917,7 @@ function monthValue(id) {
 }
 
 function openSubForm(p) {
-  p = p || { name: '', amount: '', cycle: '毎月', day: 1, month: now.getMonth() + 1, payment: CARDS.length ? CARDS[0].name : PAY_BANK, start: thisYm, end: '' };
+  p = p || { name: '', amount: '', cycle: '毎月', day: 1, month: now.getMonth() + 1, payment: CARDS.length ? CARDS[0].name : PAY_BANK, start: '', end: '' };
   var months = [];
   for (var i = 1; i <= 12; i++) months.push({ value: String(i), label: i + '月' });
   var html =
@@ -928,7 +929,7 @@ function openSubForm(p) {
     '<input class="input num" id="f-day" inputmode="numeric" pattern="[0-9]*" value="' + p.day + '" placeholder="日">' +
     '<select class="input" id="f-month">' + months.map(function (o) { return '<option value="' + o.value + '"' + (+o.value === p.month ? ' selected' : '') + '>' + o.label + '</option>'; }).join('') + '</select></div></div>' +
     '<div class="field"><span class="label">支払い方法</span>' + choicesHtml('payment', planPayChoices(), p.payment) + '</div>' +
-    '<div class="field"><span class="label">開始月・終了月（やめたら終了月を入れる）</span><div class="row2">' + monthInput('f-start', p.start) + monthInput('f-end', p.end) + '</div></div>' +
+    '<div class="field"><span class="label">開始月・終了月（前から払っているなら開始月は空のまま。やめたら終了月を入れる）</span><div class="row2">' + monthInput('f-start', p.start) + monthInput('f-end', p.end) + '</div></div>' +
     '<div class="actions">' + (p.id ? '<button class="btn danger" data-act="delete-plan">削除</button>' : '') +
     '<button class="btn" data-act="back-plans">戻る</button><button class="btn primary" data-act="save-plan">保存</button></div>';
   openSheet(html, { mode: 'plan', type: 'sub', plan: p });
@@ -989,7 +990,7 @@ function savePlan(btn) {
   if (st.type === 'sub') {
     item = { id: st.plan.id || '', name: document.getElementById('f-name').value.trim(), amount: num('f-amount'),
       cycle: chosen('cycle') || '毎月', day: num('f-day') || 1, month: +document.getElementById('f-month').value,
-      payment: chosen('payment') || PAY_BANK, start: monthValue('f-start') || thisYm, end: monthValue('f-end') };
+      payment: chosen('payment') || PAY_BANK, start: monthValue('f-start') || '', end: monthValue('f-end') };
     if (!item.name) { alert('名前を入れてください'); return; }
     if (!item.amount) { alert('金額を入れてください'); return; }
   } else {
@@ -1162,7 +1163,8 @@ function renderList(monthTx) {
   });
 
   // 引き落とし予定を選んでいるときは、月をまたいでその分の取引を出す
-  var source = state.bill ? TX.filter(function (t) { return t.card + '|' + t.payDate === state.bill; })
+  var linked = linkedTxIds();
+  var source = state.bill ? TX.filter(function (t) { return t.card + '|' + t.payDate === state.bill && !linked[t.id]; })
     : state.uncatOnly ? monthTx.filter(isUncat) : monthTx;
   var rows = source.filter(function (t) {
     if (state.uncatOnly) return true;
@@ -1172,8 +1174,20 @@ function renderList(monthTx) {
   }).sort(function (a, b) { return a.dt < b.dt ? 1 : -1; });
 
   var el = document.getElementById('list');
-  if (!rows.length) { el.innerHTML = '<div class="empty">取引はありません</div>'; return; }
+  // 引き落とし予定を選んでいるときは、その引き落としに入るサブスク・分割払いも出す
+  var planned = state.bill && !state.category && !state.reviewOnly && !state.uncatOnly
+    ? plannedItems().filter(function (p) { return p.card + '|' + p.payDate === state.bill; }) : [];
+  if (!rows.length && !planned.length) { el.innerHTML = '<div class="empty">取引はありません</div>'; return; }
   var html = '', lastDay = null;
+  if (planned.length) {
+    html += '<div class="day"><span>サブスク・分割払い</span><span class="num">' +
+      yen(planned.reduce(function (a, p) { return a + p.amount; }, 0)) + '</span></div>';
+    planned.forEach(function (p) {
+      html += '<div class="tx"><div class="tx-main"><div class="tx-store">' + esc(p.name) + '</div>' +
+        '<div class="tx-meta"><span class="tag kind">' + esc(p.kind) + '</span></div></div>' +
+        '<div class="tx-right"><div class="tx-amount num">' + yen(p.amount) + '</div></div></div>';
+    });
+  }
   rows.forEach(function (t) {
     var day = t.dt.slice(0, 10);
     if (day !== lastDay) {
@@ -1280,7 +1294,7 @@ function callServer(name, args, ok, done) {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '85debe96c448'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '39858b5bfbdc'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
@@ -1598,7 +1612,7 @@ document.getElementById('month-input').addEventListener('change', function (e) {
   var v = e.target.value; // "2026-11"
   if (!/^\d{4}-\d{2}$/.test(v)) return;
   var ym = v.replace('-', '/');
-  if (ym > thisYm) ym = thisYm;
+  if (ym > LAST_YM) ym = LAST_YM;
   state.ym = ym; state.day = null; resetFilters(); render();
 });
 document.getElementById('prev').onclick = function () { state.ym = shiftYm(state.ym, -1); resetFilters(); render(); };
