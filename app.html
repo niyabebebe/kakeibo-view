@@ -832,8 +832,11 @@ function salaryDate(src, ym) {
  * 入金日のあとで最初に来るカードの引き落とし日の月にする。
  * （例: ローソンの12/31入金は、12/28の引き落としに間に合わないので1月の分）
  * カードが無いときは入金した月のまま。
+ * ローソン（月の最終平日に入金）は、引き落とし日より前に入る月があっても、いつも次の月の分にする
+ * （例: 2027/2/26 の入金も3月の分。そうしないと2月に2回分入って3月が0になる）。
  */
-function incomeFlowYm(day) {
+function incomeFlowYm(day, src) {
+  if (src && SALARY_DAYS[src] === 'last-weekday') return shiftYm(day.slice(0, 7), 1);
   if (!CARDS.length) return day.slice(0, 7);
   var ym = day.slice(0, 7), best = null, bestYm = ym;
   for (var k = -1; k < 2; k++) {
@@ -909,7 +912,7 @@ function rawFlow(ym, after) {
   var cardBuy = 0, other = 0, subs = 0, inst = 0, fixed = [];
   TX.forEach(function (t) {
     var day = t.dt.slice(0, 10);
-    if (t.kind === '収入' && incomeFlowYm(day) === ym && later(day)) {
+    if (t.kind === '収入' && incomeFlowYm(day, t.store) === ym && later(day)) {
       var src = t.store || '収入';
       if (ymOf(t) !== ym) src += '（' + (+t.dt.slice(5, 7)) + '/' + (+t.dt.slice(8, 10)) + '入金）';
       income[src] = (income[src] || 0) + t.amount;
@@ -922,7 +925,7 @@ function rawFlow(ym, after) {
   });
   var shiftEst = [];
   shiftEstimates().forEach(function (e) {
-    if (incomeFlowYm(e.day) !== ym || !later(e.day)) return;
+    if (incomeFlowYm(e.day, SHIFT_SRC) !== ym || !later(e.day)) return;
     var k = SHIFT_SRC + '（' + (+e.day.slice(5, 7)) + '/' + (+e.day.slice(8, 10)) + '入金・シフトから見込み）';
     income[k] = (income[k] || 0) + e.amount;
     incomeTotal += e.amount;
@@ -1120,7 +1123,8 @@ function salaryHint(src, day) {
   if (!/^\d{4}\/\d{2}\/\d{2}$/.test(day)) return '';
   var rule = SALARY_DAYS[src];
   var txt = rule === 'last-weekday' ? '毎月の最終日（土日なら前の金曜日）に入金。' : rule ? '毎月' + rule + '日に入金。' : '';
-  var fy = incomeFlowYm(day);
+  var fy = incomeFlowYm(day, src);
+  if (rule === 'last-weekday') return txt + 'いつも次の月（' + (+fy.slice(5, 7)) + '月）の支払いに回します';
   txt += fy === day.slice(0, 7) ? (+fy.slice(5, 7)) + '月の支払いに使う分として計算します'
     : 'カードの引き落とし日より後なので、' + (+fy.slice(5, 7)) + '月の支払いに回します';
   return txt;
@@ -1138,7 +1142,7 @@ function saveSalary(btn) {
   callServer('addTransactionFromDashboard', [input], function (tx) {
     replaceTx([tx]);
     closeSheet();
-    var fy = incomeFlowYm(tx.dt.slice(0, 10));
+    var fy = incomeFlowYm(tx.dt.slice(0, 10), tx.store);
     state.ym = fy;
     render();
     toast(src + ' ' + yen(tx.amount) + ' を入れました' + (fy !== tx.dt.slice(0, 7) ? '（' + (+fy.slice(5, 7)) + '月の分）' : ''));
@@ -1599,7 +1603,7 @@ function buildSummary() {
   add('■ 数え方');
   add('出費', 'カードは「引き落とされる月」で数える（使った月ではない）。楽天ペイ・現金などは払った月。');
   add('土日', '引き落とし日が土日のときは翌営業日に引き落とされるが、ずれる前の月の分として数える。祝日は考えていない。');
-  add('給料', 'カードの引き落とし日より後に入る給料は、次の月の支払いに使う分として数える（例: ローソンの月末入金は翌月の分）。');
+  add('給料', 'カードの引き落とし日より後に入る給料は、次の月の支払いに使う分として数えるローソンの月末入金は、引き落とし日より前に入る月（例: 2027/2/26）も含めて、いつも翌月の分。');
   add('入金日', 'ローソン: 月の最終日（土日なら前の金曜）／YouTube: 25日（毎月入るとは限らない）／Amazonアソシエイト: 18日');
   add('ローソンの見込み', 'Googleカレンダーの「ローソン」の予定の時間 × 時給1,120円（7時間以上のシフトは45分休憩を引く）。締め日は15日（前の月の16日〜その月の15日の分を月末に受け取る）。実際の入金を入れた月はそちらを使う。');
   add('');
@@ -1734,7 +1738,7 @@ function scheduleSummary() {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '21d6a7464a73'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '9a2079a89739'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
