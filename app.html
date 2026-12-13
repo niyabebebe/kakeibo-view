@@ -425,8 +425,8 @@ function render() {
   document.getElementById('prev').disabled = ym <= firstYmOf();
   document.getElementById('next').disabled = ym >= LAST_YM;
 
-  var monthTx = TX.filter(function (t) { return ymOf(t) === ym; });
-  var spend = monthTx.filter(isSpend);
+  var monthTx = TX.filter(function (t) { return ymOf(t) === ym; }).concat(planTx(ym));
+  var spend = monthTx.filter(countsAsSpend);
   renderHero(ym, monthTx, spend);
   renderFlow(ym);
   renderCalendar(ym, monthTx);
@@ -783,7 +783,7 @@ function plannedItems() {
       var day = ym + '/' + pad(Math.min(p.day, daysIn(ym)));
       var card = cardOf(p.payment);
       var b = card ? cardBilling(day, card) : { payDate: day, cycle: '' };
-      list.push({ kind: 'サブスク', name: p.name, amount: p.amount, card: card ? card.name : '', payDate: b.payDate, cycle: b.cycle, plan: p });
+      list.push({ kind: 'サブスク', name: p.name, amount: p.amount, card: card ? card.name : '', payDate: b.payDate, cycle: b.cycle, plan: p, useDay: day });
     }
   });
   plans().inst.forEach(function (p) {
@@ -793,7 +793,7 @@ function plannedItems() {
       var payDate = card ? shiftWeekend(+ym.slice(0, 4), +ym.slice(5, 7), Math.min(card.payDay, daysIn(ym)))
         : ym + '/' + pad(Math.min(p.day, daysIn(ym)));
       list.push({ kind: '分割払い', name: p.name + '（' + (k + 1) + '/' + p.count + '回）', amount: amt,
-        card: card ? card.name : '', payDate: payDate, cycle: card ? shiftYm(ym, -card.offset) : '', plan: p });
+        card: card ? card.name : '', payDate: payDate, cycle: card ? shiftYm(ym, -card.offset) : '', plan: p, useDay: payDate, k: k });
     });
   });
   plannedItems.cache = { plans: PLANS, cards: CARDS, list: list };
@@ -828,6 +828,31 @@ function incomeFlowYm(day) {
   }
   return best ? best.slice(0, 7) : ym;
 }
+
+/** サブスクは何か月先まで取引として出すか */
+var SUB_AHEAD_MONTHS = 6;
+
+/**
+ * サブスク・分割払いを、その月の取引として出す（シートには書かない。サブスク・分割払いを変えると自動で変わる）。
+ *   サブスク: 支払日に（半年先まで）
+ *   分割払い: 毎回の支払いの日に、その回の金額で
+ */
+function planTx(ym) {
+  return plannedItems().filter(function (p) {
+    if (p.useDay.slice(0, 7) !== ym) return false;
+    if (p.kind === 'サブスク') return ym <= shiftYm(thisYm, SUB_AHEAD_MONTHS) && ym >= firstYmOf();
+    return true;
+  }).map(function (p) {
+    return {
+      id: 'plan:' + p.plan.id + ':' + p.useDay, dt: p.useDay + ' 00:00', store: p.name, amount: p.amount, kind: '支出',
+      category: p.kind, review: false, source: p.kind, manual: false, payment: p.plan.payment, card: p.card,
+      payDate: p.payDate, cycle: p.cycle, planned: p,
+    };
+  });
+}
+
+/** 支出として数えるか（分割払いにした取引は、一括の金額ではなく毎月の分割額で数える） */
+function countsAsSpend(t) { return isSpend(t) && !linkedTxIds()[t.id]; }
 
 /**
  * その月に入ってくるお金と出ていくお金。
@@ -1219,7 +1244,7 @@ function renderCalendar(ym, monthTx) {
   var n = daysIn(ym);
   var today = now.getFullYear() + '/' + pad(now.getMonth() + 1) + '/' + pad(now.getDate());
   var sums = {};
-  monthTx.forEach(function (t) { if (isSpend(t)) { var d = t.dt.slice(0, 10); sums[d] = (sums[d] || 0) + t.amount; } });
+  monthTx.forEach(function (t) { if (countsAsSpend(t)) { var d = t.dt.slice(0, 10); sums[d] = (sums[d] || 0) + t.amount; } });
   var max = Math.max.apply(null, Object.keys(sums).map(function (k) { return sums[k]; }).concat([1]));
   var short = function (v) {
     return v >= 100000 ? Math.round(v / 10000) + '万' : v >= 10000 ? (Math.round(v / 1000) / 10) + '万' : v.toLocaleString('ja-JP');
@@ -1256,7 +1281,7 @@ function renderCalendar(ym, monthTx) {
   if (!dayTx.length) out += '<div class="empty">この日の取引はありません</div>';
   // その日のカテゴリ別（ドーナツグラフ）
   var catSums = {};
-  dayTx.forEach(function (t) { if (isSpend(t)) { var c = isUncat(t) ? UNCAT : t.category; catSums[c] = (catSums[c] || 0) + t.amount; } });
+  dayTx.forEach(function (t) { if (countsAsSpend(t)) { var c = isUncat(t) ? UNCAT : t.category; catSums[c] = (catSums[c] || 0) + t.amount; } });
   var catKeys = Object.keys(catSums).sort(function (a, b) { return catSums[b] - catSums[a]; });
   if (catKeys.length > PIE_COLORS.length) { // 多すぎるときは残りを「その他」にまとめる
     var rest = catKeys.slice(PIE_COLORS.length - 1);
@@ -1290,8 +1315,11 @@ function renderCalendar(ym, monthTx) {
 /** 月ごとの支出・月平均・合計。平均は「今月を除いた、支出のある月」で出す（今月は途中なので） */
 function renderMonths() {
   var sums = {};
-  TX.forEach(function (t) { if (isSpend(t)) sums[ymOf(t)] = (sums[ymOf(t)] || 0) + t.amount; });
-  var months = Object.keys(sums).sort().reverse();
+  TX.forEach(function (t) { if (countsAsSpend(t)) sums[ymOf(t)] = (sums[ymOf(t)] || 0) + t.amount; });
+  for (var pm = firstYmOf(); pm <= thisYm; pm = shiftYm(pm, 1)) {
+    planTx(pm).forEach(function (t) { sums[pm] = (sums[pm] || 0) + t.amount; });
+  }
+  var months = Object.keys(sums).filter(function (m) { return m <= thisYm; }).sort().reverse();
   var total = months.reduce(function (a, m) { return a + sums[m]; }, 0);
   var done = months.filter(function (m) { return m < thisYm; });
   var base = done.length ? done : months;
@@ -1392,7 +1420,7 @@ function renderList(monthTx) {
     var day = t.dt.slice(0, 10);
     if (day !== lastDay) {
       var d = new Date(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10));
-      var dayTotal = rows.filter(function (x) { return x.dt.slice(0, 10) === day && isSpend(x); })
+      var dayTotal = rows.filter(function (x) { return x.dt.slice(0, 10) === day && countsAsSpend(x); })
         .reduce(function (a, x) { return a + x.amount; }, 0);
       html += '<div class="day"><span>' + (d.getMonth() + 1) + '月' + d.getDate() + '日（' + WEEK[d.getDay()] + '）</span>' +
         '<span class="num">' + (dayTotal ? yen(dayTotal) : '') + '</span></div>';
@@ -1400,12 +1428,14 @@ function renderList(monthTx) {
     }
     var plus = t.kind === '返金' || t.kind === '受取' || t.kind === 'チャージ' || t.kind === '収入';
     html += '<div class="tx" data-id="' + esc(t.id) + '"><div class="tx-main"><div class="tx-store">' + esc(t.store || '店名不明') + '</div>' +
-      '<div class="tx-meta"><span class="num">' + esc(t.dt.slice(11)) + '</span>' + (isUncat(t) ? '<span class="tag uncat">未分類</span>' : '<span>' + esc(t.category) + '</span>') +
+      '<div class="tx-meta">' + (t.planned ? '' : '<span class="num">' + esc(t.dt.slice(11)) + '</span>') + (isUncat(t) ? '<span class="tag uncat">未分類</span>' : '<span>' + esc(t.category) + '</span>') +
       (t.manual ? '<span class="tag kind">手入力</span>' : '') +
+      (t.planned ? '<span class="tag kind">自動</span>' : '') +
+      (isSpend(t) && linkedTxIds()[t.id] ? '<span class="tag kind">分割払い（毎月の分で数えます）</span>' : '') +
       (isSpend(t) ? '' : '<span class="tag kind">' + esc(t.kind) + '</span>') +
       (t.review ? '<span class="tag">要確認</span>' : '') + '</div></div>' +
       '<div class="tx-right"><div class="tx-amount num' + (plus ? ' plus' : '') + '">' + (plus ? '+' : '') + yen(t.amount) + '</div>' +
-      (isSpend(t) ? paySelect(t) : '') + '</div></div>';
+      (t.planned ? '<div class="tx-meta">' + esc(payLabel(t.payment)) + '</div>' : isSpend(t) ? paySelect(t) : '') + '</div></div>';
   });
   el.innerHTML = html;
   var fb = document.getElementById('bill-fix-btn');
@@ -1496,7 +1526,7 @@ function callServer(name, args, ok, done) {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = 'c97a866d33ea'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '1fb685caf08e'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
@@ -1694,6 +1724,14 @@ function saveAdd(btn) {
 
 /** 取引をタップ: カテゴリ・支払い方法の変更 */
 function openEdit(id) {
+  if (/^plan:/.test(id)) {
+    var pid = id.split(':')[1];
+    var sub = plans().subs.filter(function (p) { return p.id === pid; })[0];
+    if (sub) return openSubForm(sub);
+    var ins = plans().inst.filter(function (p) { return p.id === pid; })[0];
+    if (ins) return openInstForm(ins);
+    return;
+  }
   var t = TX.filter(function (x) { return x.id === id; })[0];
   if (!t) return;
   var remember = !(t.source === 'Amazon' || t.source === '楽天市場' || t.manual);
