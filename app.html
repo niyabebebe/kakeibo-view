@@ -333,6 +333,7 @@
       <button class="btn" id="open-accounts" type="button">口座残高</button>
     </div>
     <div class="hint">カードは「この月に引き落とされる金額」で数えています（使った月ではなく、口座から出ていく月）</div>
+    <div class="hint" id="summary-status"></div>
   </section>
 
   <section class="card">
@@ -1632,28 +1633,39 @@ function buildSummary() {
   return rows;
 }
 
-/** 画面を描いたあと、まとめシートを（変わっていれば）書き直す。失敗しても何も言わない */
+/** 画面を描いたあと、まとめシートを（変わっていれば）書き直す。結果は「◯月のお金」の下に小さく出す */
 function scheduleSummary() {
+  var st = document.getElementById('summary-status');
+  var say = function (t) { if (st) st.textContent = t; };
   clearTimeout(scheduleSummary.timer);
   scheduleSummary.timer = setTimeout(function () {
     var rows;
-    try { rows = buildSummary(); } catch (e) { return; }
+    try { rows = buildSummary(); } catch (e) { say('Claude用まとめを作れませんでした: ' + (e && e.message ? e.message : e)); return; }
     var body = JSON.stringify(rows.filter(function (r) { return r[0] !== '更新'; }));
     if (body === scheduleSummary.last) return;
-    var send = function () { scheduleSummary.last = body; };
+    var time = pad(new Date().getHours()) + ':' + pad(new Date().getMinutes());
+    var ok = function (res) {
+      if (res === false) { say('Claude用まとめ: 混んでいたので次に開いたときに書き出します'); return; }
+      scheduleSummary.last = body;
+      say('Claude用まとめ（スプレッドシート）を書き出しました ' + time);
+    };
+    var ng = function (err) { say('Claude用まとめを書き出せませんでした: ' + (err && err.message ? err.message : err)); };
+    say('Claude用まとめを書き出しています…');
     if (typeof google !== 'undefined' && google.script) {
-      google.script.run.withSuccessHandler(send).withFailureHandler(function () {}).saveSummaryFromDashboard(VIEW_KEY, rows);
+      google.script.run.withSuccessHandler(ok).withFailureHandler(ng).saveSummaryFromDashboard(VIEW_KEY, rows);
     } else if (API) {
       fetch(API, { method: 'POST', body: JSON.stringify({ action: 'saveSummaryFromDashboard', viewKey: VIEW_KEY, args: [rows] }) })
-        .then(function (r) { return r.json(); }).then(function (res) { if (res.ok) send(); }).catch(function () {});
+        .then(function (r) { return r.json(); })
+        .then(function (res) { if (res.ok) ok(res.result); else ng(new Error(res.error)); })
+        .catch(ng);
     }
-  }, 3000);
+  }, 600);
 }
 
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '00a0739f1f7f'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = 'baecc28cf4c8'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
