@@ -161,7 +161,8 @@
   .flow-row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 5px 0; }
   .flow-row.head { font-weight: 700; border-top: 1px solid var(--grid); padding-top: 9px; margin-top: 4px; }
   .flow-row.item { color: var(--text-2); font-size: 13px; padding: 2px 0 2px 12px; }
-  .flow-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .flow-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .flow-actions .btn { flex: 1 1 auto; }
   .flow-actions .btn { min-height: 42px; font-size: 14px; }
   .plan-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%; padding: 10px 0;
     border: 0; border-top: 1px solid var(--grid); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -173,6 +174,10 @@
   .small-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px;
     padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
   .preview { font-size: 13px; color: var(--text-2); margin-top: 6px; }
+  .bill-fix { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; margin-bottom: 10px;
+    border-radius: 12px; background: var(--chip, rgba(127,127,127,.1)); }
+  .bill-fix-main { font-weight: 700; font-size: 15px; }
+  .bill-fix-sub { font-size: 12px; color: var(--text-2); }
   .linked { font-size: 13px; color: var(--text-2); margin-top: 12px; }
 
   .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
@@ -325,6 +330,7 @@
     <div class="flow-actions">
       <button class="btn primary" id="open-salary" type="button">＋ 給料を入れる</button>
       <button class="btn" id="open-plans" type="button">サブスク・分割払い</button>
+      <button class="btn" id="open-accounts" type="button">口座残高</button>
     </div>
     <div class="hint">カードは「この月に引き落とされる金額」で数えています（使った月ではなく、口座から出ていく月）</div>
   </section>
@@ -492,8 +498,27 @@ function renderBills() {
   };
   TX.forEach(function (t) { if (!linked[t.id]) add(t.card, t.payDate, t.cycle, t.amount); });
   plannedItems().forEach(function (p) { add(p.card, p.payDate, p.cycle, p.amount); });
+  // 使っていないカードも、次の引き落とし日は出す（明細の金額を入れられるように）
+  CARDS.forEach(function (c) {
+    for (var k = 0; k < 2; k++) {
+      var m = shiftYm(todayStr.slice(0, 7), k);
+      var pd = shiftWeekend(+m.slice(0, 4), +m.slice(5, 7), Math.min(c.payDay, daysIn(m)));
+      if (pd < todayStr) continue;
+      var key = c.name + '|' + pd;
+      if (!groups[key]) groups[key] = { key: key, card: c.name, payDate: pd, cycle: shiftYm(m, -c.offset), total: 0, count: 0 };
+      break;
+    }
+  });
+  var fixes = billFixes();
+  Object.keys(fixes).forEach(function (k) {
+    var c = k.split('|');
+    if (c[1] < todayStr) return;
+    var g = groups[k] || (groups[k] = { key: k, card: c[0], payDate: c[1], cycle: '', total: 0, count: 0 });
+    g.total = fixes[k];
+    g.fixed = true;
+  });
   var list = Object.keys(groups).map(function (k) { return groups[k]; })
-    .sort(function (a, b) { return a.payDate < b.payDate ? -1 : 1; }).slice(0, 4);
+    .sort(function (a, b) { return a.payDate < b.payDate ? -1 : 1; }).slice(0, Math.max(4, CARDS.length + 1));
   if (!list.length) {
     el.innerHTML = '<div class="empty">' + (CARDS.length ? 'これからの引き落とし予定はありません' :
       '「カード」シートにカードを登録すると、ここに引き落とし予定が出ます') + '</div>';
@@ -506,8 +531,8 @@ function renderBills() {
     return '<button class="bill" data-key="' + esc(g.key) + '" aria-pressed="' + (state.bill === g.key) + '">' +
       '<div class="bill-head"><span class="bill-date">' + (d.getMonth() + 1) + '月' + d.getDate() + '日（' + WEEK[d.getDay()] + '）</span>' +
       '<span class="bill-amount num">' + yen(g.total) + '</span></div>' +
-      '<div class="bill-sub"><span>' + esc(g.card) + '</span><span>' + (+g.cycle.slice(5, 7)) + '月締めの分・' + g.count + '件</span>' +
-      '<span class="status' + (closed ? '' : ' open') + '">' + (closed ? '確定' : '利用中・まだ増えます') + '</span></div></button>';
+      '<div class="bill-sub"><span>' + esc(g.card) + '</span>' + (g.cycle ? '<span>' + (+g.cycle.slice(5, 7)) + '月締めの分・' + g.count + '件</span>' : '') +
+      '<span class="status' + (g.fixed || closed ? '' : ' open') + '">' + (g.fixed ? '明細の金額' : closed ? '確定' : '利用中・まだ増えます') + '</span></div></button>';
   }).join('');
   el.querySelectorAll('.bill').forEach(function (b) {
     b.onclick = function () {
@@ -631,6 +656,24 @@ function donutSvg(values, total) {
 /* ---------- 給料・サブスク・分割払いと「お金の流れ」 ---------- */
 
 function plans() { return PLANS || { subs: [], inst: [] }; }
+
+/** カードの明細で確定させた引き落とし額 { 'カード|2026/12/28': 金額 } */
+function billFixes() {
+  var o = {};
+  (plans().bills || []).forEach(function (b) { o[b.card + '|' + b.payDate] = b.amount; });
+  return o;
+}
+
+/** 口座残高 { total, asOf: 'YYYY/MM/DD'（いちばん新しい時点）, list } 。入れていなければ null */
+function accountsInfo() {
+  var list = plans().accounts || [];
+  if (!list.length) return null;
+  return {
+    list: list,
+    total: list.reduce(function (a, x) { return a + x.balance; }, 0),
+    asOf: list.reduce(function (a, x) { return x.date > a ? x.date : a; }, ''),
+  };
+}
 function cardOf(name) { return CARDS.filter(function (c) { return c.name === name; })[0] || null; }
 
 /** 土日なら次の月曜日にずらす */
@@ -761,51 +804,171 @@ function incomeFlowYm(day) {
   return best ? best.slice(0, 7) : ym;
 }
 
-/** その月に入ってくるお金と出ていくお金 */
-function monthFlow(ym) {
-  var linked = linkedTxIds();
+/**
+ * その月に入ってくるお金と出ていくお金。
+ * after（'YYYY/MM/DD'）を渡すと、その日より後のものだけ数える（その日までの分は口座残高に入っているため）。
+ * 明細の金額を入れた引き落としは、計算の代わりにその金額を使う（サブスク・分割払いの分も含む）。
+ */
+function rawFlow(ym, after) {
+  var linked = linkedTxIds(), fixes = billFixes();
+  var later = function (day) { return !after || day > after; };
   var income = {}, incomeTotal = 0;
-  var cardBuy = 0, other = 0, subs = 0, inst = 0;
+  var cardBuy = 0, other = 0, subs = 0, inst = 0, fixed = [];
   TX.forEach(function (t) {
-    if (t.kind === '収入' && incomeFlowYm(t.dt.slice(0, 10)) === ym) {
+    var day = t.dt.slice(0, 10);
+    if (t.kind === '収入' && incomeFlowYm(day) === ym && later(day)) {
       var src = t.store || '収入';
       if (ymOf(t) !== ym) src += '（' + (+t.dt.slice(5, 7)) + '/' + (+t.dt.slice(8, 10)) + '入金）';
       income[src] = (income[src] || 0) + t.amount;
       incomeTotal += t.amount;
     }
     if (!isSpend(t) || linked[t.id]) return;
-    if (t.card) { if (t.payDate && t.payDate.slice(0, 7) === ym) cardBuy += t.amount; }
-    else if (ymOf(t) === ym) other += t.amount;
+    if (t.card) {
+      if (t.payDate && t.payDate.slice(0, 7) === ym && later(t.payDate) && !((t.card + '|' + t.payDate) in fixes)) cardBuy += t.amount;
+    } else if (ymOf(t) === ym && later(day)) other += t.amount;
   });
   plannedItems().forEach(function (p) {
-    if (p.payDate.slice(0, 7) !== ym) return;
+    if (p.payDate.slice(0, 7) !== ym || !later(p.payDate)) return;
+    if (p.card && (p.card + '|' + p.payDate) in fixes) return;
     if (p.kind === 'サブスク') subs += p.amount; else inst += p.amount;
   });
-  var out = cardBuy + other + subs + inst;
-  return { income: income, incomeTotal: incomeTotal, cardBuy: cardBuy, other: other, subs: subs, inst: inst, out: out, net: incomeTotal - out };
+  Object.keys(fixes).forEach(function (k) {
+    var c = k.split('|');
+    if (c[1].slice(0, 7) === ym && later(c[1])) fixed.push({ card: c[0], payDate: c[1], amount: fixes[k] });
+  });
+  fixed.sort(function (a, b) { return a.payDate < b.payDate ? -1 : 1; });
+  var fixedTotal = fixed.reduce(function (a, f) { return a + f.amount; }, 0);
+  var out = cardBuy + other + subs + inst + fixedTotal;
+  return { income: income, incomeTotal: incomeTotal, cardBuy: cardBuy, other: other, subs: subs, inst: inst,
+    fixed: fixed, out: out, net: incomeTotal - out };
+}
+
+/**
+ * 口座残高を入れた月からは「残高 ＋ 入ってくる − 出ていく」で月末に残るお金を出し、次の月に持ち越す。
+ * それより前の月は「入ってくる − 出ていく」だけ。
+ */
+function monthFlow(ym) {
+  var memo = monthFlow.memo || (monthFlow.memo = {});
+  if (memo[ym]) return memo[ym];
+  var acc = accountsInfo();
+  var f;
+  if (!acc || ym < acc.asOf.slice(0, 7)) {
+    f = rawFlow(ym, null);
+    f.start = null;
+    f.end = f.net;
+  } else {
+    f = rawFlow(ym, acc.asOf);
+    f.carry = ym !== acc.asOf.slice(0, 7);
+    f.start = f.carry ? monthFlow(shiftYm(ym, -1)).end : acc.total;
+    f.end = f.start + f.net;
+  }
+  return (memo[ym] = f);
 }
 
 function renderFlow(ym) {
+  monthFlow.memo = {}; // データが変わっているかもしれないので計算し直す
   var f = monthFlow(ym);
   var m = +ym.slice(5, 7);
-  document.getElementById('flow-title').textContent = m + '月のお金（入ってくる − 出ていく）';
+  var acc = accountsInfo();
+  document.getElementById('flow-title').textContent = m + '月のお金' +
+    (f.start === null ? '（入ってくる − 出ていく）' : '（口座のお金 ＋ 入ってくる − 出ていく）');
   var res = document.getElementById('flow-result');
-  res.className = 'flow-result num ' + (f.net < 0 ? 'short' : 'ok');
-  res.textContent = f.net < 0 ? yen(-f.net) + ' 足りません' : yen(f.net) + ' 残ります';
-  document.getElementById('flow-note').textContent = f.incomeTotal ? '' :
-    'この月の給料がまだ入っていません。「＋ 給料を入れる」から入れてください';
+  res.className = 'flow-result num ' + (f.end < 0 ? 'short' : 'ok');
+  res.textContent = (f.start === null ? '' : '月末に ') + (f.end < 0 ? yen(-f.end) + ' 足りません' : yen(f.end) + ' 残ります');
+  var note = '';
+  if (f.start !== null && !f.carry) note = (+acc.asOf.slice(5, 7)) + '/' + (+acc.asOf.slice(8, 10)) + 'の口座残高から計算しています（それより前の入金・支払いは残高に入っているので数えません）';
+  else if (!f.incomeTotal) note = 'この月の給料がまだ入っていません。「＋ 給料を入れる」から入れてください';
+  document.getElementById('flow-note').textContent = note;
   var row = function (cls, label, v) {
-    return '<div class="flow-row ' + cls + '"><span>' + esc(label) + '</span><span class="num">' + yen(v) + '</span></div>';
+    return '<div class="flow-row ' + cls + '"><span>' + esc(label) + '</span><span class="num">' + (v < 0 ? '−' + yen(-v) : yen(v)) + '</span></div>';
   };
-  var html = row('head', '入ってくる', f.incomeTotal);
+  var html = '';
+  if (f.start !== null) {
+    html += row('head', f.carry ? '前の月から持ち越し' : '口座のお金', f.start);
+    if (!f.carry) acc.list.forEach(function (a) { html += row('item', a.name + '（' + (+a.date.slice(5, 7)) + '/' + (+a.date.slice(8, 10)) + '時点）', a.balance); });
+  }
+  html += row('head', '入ってくる', f.incomeTotal);
   Object.keys(f.income).sort(function (a, b) { return f.income[b] - f.income[a]; })
     .forEach(function (k) { html += row('item', k, f.income[k]); });
   html += row('head', '出ていく', f.out);
+  f.fixed.forEach(function (x) {
+    html += row('item', '💳 ' + x.card + ' ' + (+x.payDate.slice(5, 7)) + '/' + (+x.payDate.slice(8, 10)) + '（明細の金額）', x.amount);
+  });
   if (f.cardBuy) html += row('item', 'カードの引き落とし（買い物）', f.cardBuy);
   if (f.subs) html += row('item', 'サブスク', f.subs);
   if (f.inst) html += row('item', '分割払い', f.inst);
   if (f.other) html += row('item', '現金・楽天ペイなど', f.other);
   document.getElementById('flow-rows').innerHTML = html;
+}
+
+/** 口座残高を入れる */
+function openAccounts() {
+  var acc = accountsInfo();
+  var list = acc ? acc.list.slice() : [{ name: '', balance: '' }];
+  var rowHtml = function (a, i) {
+    return '<div class="row2 acc-row" style="margin-bottom:8px">' +
+      '<input class="input" data-acc-name="' + i + '" value="' + esc(a.name) + '" placeholder="口座の名前（例: 楽天銀行）" autocomplete="off">' +
+      '<input class="input num" data-acc-bal="' + i + '" inputmode="numeric" value="' + esc(a.balance) + '" placeholder="残高（円）" autocomplete="off"></div>';
+  };
+  var html = '<h3>口座残高</h3><div class="sub">今の残高を入れると、そこから月末にいくら残るかを計算します。' +
+    (acc ? 'いま入っているのは ' + (+acc.asOf.slice(5, 7)) + '/' + (+acc.asOf.slice(8, 10)) + ' 時点の残高です。' : '') +
+    'ずれてきたら今の残高を入れ直してください（時点は今日になります）</div>' +
+    '<div id="acc-rows">' + list.map(rowHtml).join('') + '</div>' +
+    '<button class="small-btn" data-act="add-account" type="button">＋ 口座を追加</button>' +
+    '<div class="sub" style="margin-top:8px">口座を消すときは名前を空にして保存してください</div>' +
+    '<div class="actions"><button class="btn" data-act="close">やめる</button><button class="btn primary" data-act="save-accounts">保存</button></div>';
+  openSheet(html, { mode: 'accounts' });
+  openAccounts.rowHtml = rowHtml;
+}
+
+function addAccountRow() {
+  var box = document.getElementById('acc-rows');
+  var i = box.querySelectorAll('.acc-row').length;
+  box.insertAdjacentHTML('beforeend', openAccounts.rowHtml({ name: '', balance: '' }, i));
+}
+
+function saveAccounts(btn) {
+  var out = [];
+  document.querySelectorAll('#acc-rows .acc-row').forEach(function (r) {
+    var name = r.querySelector('[data-acc-name]').value.trim();
+    var bal = r.querySelector('[data-acc-bal]').value.replace(/[^\d-]/g, '');
+    if (name) out.push({ name: name, balance: bal });
+  });
+  for (var i = 0; i < out.length; i++) if (out[i].balance === '') { alert(out[i].name + ' の残高を入れてください'); return; }
+  btn.disabled = true;
+  callServer('saveAccountsFromDashboard', [out], function (pl) {
+    PLANS = pl;
+    closeSheet();
+    render();
+    toast('口座残高を保存しました');
+  }, function () { btn.disabled = false; });
+}
+
+/** 引き落とし額を明細の金額に合わせる */
+function openBillFix(key, calc) {
+  var c = key.split('|'), fix = billFixes()[key];
+  var html = '<h3>明細の金額に合わせる</h3>' +
+    '<div class="sub">' + esc(c[0]) + ' ' + (+c[1].slice(5, 7)) + '/' + (+c[1].slice(8, 10)) + ' の引き落とし。計算では ' + yen(calc) +
+    ' です。カードの明細の金額を入れると、こちらを使います（サブスク・分割払いの分も含めた合計）</div>' +
+    '<div class="field"><label for="f-bill">明細の金額（円）</label>' +
+    '<input class="input big num" id="f-bill" inputmode="numeric" pattern="[0-9]*" value="' + (fix === undefined ? '' : fix) + '" placeholder="' + calc + '" autocomplete="off"></div>' +
+    '<div class="actions">' + (fix !== undefined ? '<button class="btn danger" data-act="clear-bill">計算に戻す</button>' : '') +
+    '<button class="btn" data-act="close">やめる</button><button class="btn primary" data-act="save-bill">保存</button></div>';
+  openSheet(html, { mode: 'bill', key: key });
+  setTimeout(function () { var a = document.getElementById('f-bill'); if (a) a.focus(); }, 50);
+}
+
+function saveBillFix(btn, clear) {
+  var c = sheetState.key.split('|');
+  var v = clear ? '' : document.getElementById('f-bill').value.replace(/[^\d]/g, '');
+  if (!clear && v === '') { alert('金額を入れてください'); return; }
+  btn.disabled = true;
+  callServer('saveBillAmountFromDashboard', [c[0], c[1], v], function (pl) {
+    PLANS = pl;
+    closeSheet();
+    render();
+    toast(clear ? '計算に戻しました' : '明細の金額にしました');
+  }, function () { btn.disabled = false; });
 }
 
 /** 給料を入れる */
@@ -1177,8 +1340,20 @@ function renderList(monthTx) {
   // 引き落とし予定を選んでいるときは、その引き落としに入るサブスク・分割払いも出す
   var planned = state.bill && !state.category && !state.reviewOnly && !state.uncatOnly
     ? plannedItems().filter(function (p) { return p.card + '|' + p.payDate === state.bill; }) : [];
-  if (!rows.length && !planned.length) { el.innerHTML = '<div class="empty">取引はありません</div>'; return; }
   var html = '', lastDay = null;
+  if (state.bill && !state.category && !state.reviewOnly && !state.uncatOnly) {
+    var calc = rows.filter(isSpend).reduce(function (a, t) { return a + t.amount; }, 0) +
+      planned.reduce(function (a, p) { return a + p.amount; }, 0);
+    var fix = billFixes()[state.bill];
+    html += '<div class="bill-fix"><div><div class="bill-fix-main num">' + (fix === undefined ? '計算 ' + yen(calc) : '明細の金額 ' + yen(fix)) + '</div>' +
+      (fix === undefined ? '' : '<div class="bill-fix-sub num">計算では ' + yen(calc) + (fix !== calc ? '（差 ' + (fix > calc ? '+' : '−') + yen(Math.abs(fix - calc)) + '）' : '') + '</div>') +
+      '</div><button class="small-btn" type="button" id="bill-fix-btn">明細の金額に合わせる</button></div>';
+  }
+  if (!rows.length && !planned.length) {
+    el.innerHTML = html + '<div class="empty">取引はありません</div>';
+    var fb0 = document.getElementById('bill-fix-btn'); if (fb0) fb0.onclick = function () { openBillFix(state.bill, 0); };
+    return;
+  }
   if (planned.length) {
     html += '<div class="day"><span>サブスク・分割払い</span><span class="num">' +
       yen(planned.reduce(function (a, p) { return a + p.amount; }, 0)) + '</span></div>';
@@ -1208,6 +1383,8 @@ function renderList(monthTx) {
       (isSpend(t) ? paySelect(t) : '') + '</div></div>';
   });
   el.innerHTML = html;
+  var fb = document.getElementById('bill-fix-btn');
+  if (fb) fb.onclick = function () { openBillFix(state.bill, calc); };
 }
 
 /** 取引ごとの支払い方法の切り替え（タップするとiPhoneの選択画面が出る） */
@@ -1294,7 +1471,7 @@ function callServer(name, args, ok, done) {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '39858b5bfbdc'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = 'dd68ca973e8b'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
@@ -1582,6 +1759,10 @@ document.getElementById('sheet').addEventListener('click', function (e) {
   if (act === 'back-plans') openPlans();
   if (act === 'save-plan') savePlan(a);
   if (act === 'delete-plan') deletePlan(a);
+  if (act === 'add-account') addAccountRow();
+  if (act === 'save-accounts') saveAccounts(a);
+  if (act === 'save-bill') saveBillFix(a, false);
+  if (act === 'clear-bill') saveBillFix(a, true);
   if (act === 'to-inst') {
     var t = sheetState.t;
     openInstForm({ name: t.store, total: t.amount, count: 3, first: (t.payDate || shiftYm(thisYm, 1)).slice(0, 7), payment: t.card, txId: t.id });
@@ -1590,6 +1771,7 @@ document.getElementById('sheet').addEventListener('click', function (e) {
 });
 document.getElementById('open-salary').addEventListener('click', openSalary);
 document.getElementById('open-plans').addEventListener('click', openPlans);
+document.getElementById('open-accounts').addEventListener('click', openAccounts);
 document.getElementById('backdrop').addEventListener('click', closeSheet);
 document.getElementById('fab').addEventListener('click', openAdd);
 document.getElementById('list').addEventListener('click', function (e) {
