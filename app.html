@@ -384,6 +384,8 @@ var PAY_BANK = '口座';
 /** 給料の入金元（「その他」を選ぶと名前を入れられる） */
 var SALARY_SOURCES = ['ローソン', 'YouTube', 'Amazonアソシエイト'];
 var SALARY_CATEGORY = '給料';
+/** 入金日のきまり。'last-weekday' は月の最終日（土日なら前の金曜日） */
+var SALARY_DAYS = { 'ローソン': 'last-weekday', 'YouTube': 25, 'Amazonアソシエイト': 18 };
 var UNCAT = '未分類';
 
 var state = { ym: null, category: null, reviewOnly: false, bill: null, uncatOnly: false, day: null };
@@ -729,14 +731,44 @@ function plannedItems() {
   return list;
 }
 
+/** 入金元とその月から入金日（YYYY/MM/DD）を出す。きまりが無い入金元は null */
+function salaryDate(src, ym) {
+  var rule = SALARY_DAYS[src];
+  if (!rule) return null;
+  var y = +ym.slice(0, 4), m = +ym.slice(5, 7);
+  var dt = new Date(y, m - 1, rule === 'last-weekday' ? daysIn(ym) : Math.min(rule, daysIn(ym)));
+  if (rule === 'last-weekday') while (dt.getDay() === 0 || dt.getDay() === 6) dt.setDate(dt.getDate() - 1);
+  return dt.getFullYear() + '/' + pad(dt.getMonth() + 1) + '/' + pad(dt.getDate());
+}
+
+/**
+ * 入ってきたお金をどの月の支払いに使うか。
+ * 入金日のあとで最初に来るカードの引き落とし日の月にする。
+ * （例: ローソンの12/31入金は、12/28の引き落としに間に合わないので1月の分）
+ * カードが無いときは入金した月のまま。
+ */
+function incomeFlowYm(day) {
+  if (!CARDS.length) return day.slice(0, 7);
+  var ym = day.slice(0, 7), best = null;
+  for (var k = 0; k < 2; k++) {
+    var m = shiftYm(ym, k);
+    CARDS.forEach(function (c) {
+      var pd = shiftWeekend(+m.slice(0, 4), +m.slice(5, 7), Math.min(c.payDay, daysIn(m)));
+      if (pd >= day && (!best || pd < best)) best = pd;
+    });
+  }
+  return best ? best.slice(0, 7) : ym;
+}
+
 /** その月に入ってくるお金と出ていくお金 */
 function monthFlow(ym) {
   var linked = linkedTxIds();
   var income = {}, incomeTotal = 0;
   var cardBuy = 0, other = 0, subs = 0, inst = 0;
   TX.forEach(function (t) {
-    if (t.kind === '収入' && ymOf(t) === ym) {
+    if (t.kind === '収入' && incomeFlowYm(t.dt.slice(0, 10)) === ym) {
       var src = t.store || '収入';
+      if (ymOf(t) !== ym) src += '（' + (+t.dt.slice(5, 7)) + '/' + (+t.dt.slice(8, 10)) + '入金）';
       income[src] = (income[src] || 0) + t.amount;
       incomeTotal += t.amount;
     }
@@ -784,11 +816,37 @@ function openSalary() {
     '<input class="input" id="f-source-other" placeholder="その他の入金元の名前" autocomplete="off" style="margin-top:8px"></div>' +
     '<div class="field"><label for="f-amount">金額（円）</label>' +
     '<input class="input big num" id="f-amount" inputmode="numeric" pattern="[0-9]*" placeholder="0" autocomplete="off"></div>' +
-    '<div class="field"><label for="f-date">入金日</label>' +
-    '<input class="input" type="date" id="f-date" value="' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '"></div>' +
+    '<div class="field"><label for="f-date">入金日（入金元を選ぶと自動で入ります）</label>' +
+    '<input class="input" type="date" id="f-date" value="' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '">' +
+    '<div class="sub" id="salary-hint" style="margin-top:6px"></div></div>' +
     '<div class="actions"><button class="btn" data-act="close">やめる</button><button class="btn primary" data-act="save-salary">入れる</button></div>';
-  openSheet(html, { mode: 'salary' });
+  var ym = state.ym || thisYm;
+  var lastSrc = null;
+  var upd = function () {
+    var src = chosen('source') || SALARY_SOURCES[0];
+    var el = document.getElementById('f-date');
+    if (src !== lastSrc) { // 入金元を変えたら、見ている月の入金日にする
+      lastSrc = src;
+      var sd = salaryDate(src, ym);
+      if (sd) el.value = sd.replace(/\//g, '-');
+    }
+    document.getElementById('salary-hint').textContent = salaryHint(src, el.value.replace(/-/g, '/'));
+  };
+  openSheet(html, { mode: 'salary', onChange: upd });
+  document.getElementById('f-date').onchange = upd;
+  upd();
   setTimeout(function () { var a = document.getElementById('f-amount'); if (a) a.focus(); }, 50);
+}
+
+/** 「月の最終平日に入金 → 1月の支払いに回します」のような説明 */
+function salaryHint(src, day) {
+  if (!/^\d{4}\/\d{2}\/\d{2}$/.test(day)) return '';
+  var rule = SALARY_DAYS[src];
+  var txt = rule === 'last-weekday' ? '毎月の最終日（土日なら前の金曜日）に入金。' : rule ? '毎月' + rule + '日に入金。' : '';
+  var fy = incomeFlowYm(day);
+  txt += fy === day.slice(0, 7) ? (+fy.slice(5, 7)) + '月の支払いに使う分として計算します'
+    : 'カードの引き落とし日より後なので、' + (+fy.slice(5, 7)) + '月の支払いに回します';
+  return txt;
 }
 
 function saveSalary(btn) {
@@ -803,9 +861,10 @@ function saveSalary(btn) {
   callServer('addTransactionFromDashboard', [input], function (tx) {
     replaceTx([tx]);
     closeSheet();
-    state.ym = tx.dt.slice(0, 7);
+    var fy = incomeFlowYm(tx.dt.slice(0, 10));
+    state.ym = fy;
     render();
-    toast(src + ' ' + yen(tx.amount) + ' を入れました');
+    toast(src + ' ' + yen(tx.amount) + ' を入れました' + (fy !== tx.dt.slice(0, 7) ? '（' + (+fy.slice(5, 7)) + '月の分）' : ''));
   }, function () { btn.disabled = false; });
 }
 
@@ -1221,7 +1280,7 @@ function callServer(name, args, ok, done) {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '6932a2d3554a'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '85debe96c448'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
