@@ -448,18 +448,19 @@ function monthOutItems(ym) {
   TX.forEach(function (t) {
     if (!isSpend(t) || linked[t.id]) return;
     if (t.card) {
-      if (t.payDate && t.payDate.slice(0, 7) === ym && !((t.card + '|' + t.payDate) in fixes)) out.push({ group: 'カード', amount: t.amount });
+      if (t.payDate && billYm(t.card, t.payDate) === ym && !((t.card + '|' + t.payDate) in fixes)) out.push({ group: 'カード', amount: t.amount });
     } else if (ymOf(t) === ym) {
       out.push({ group: t.payment === PAY_CASH ? '現金' : t.source === '楽天ペイ' ? '楽天ペイ' : t.source === 'PayPay' ? 'PayPay' : 'その他', amount: t.amount });
     }
   });
   plannedItems().forEach(function (p) {
-    if (p.payDate.slice(0, 7) !== ym) return;
+    if (p.billYm !== ym) return;
     if (p.card) { if (!((p.card + '|' + p.payDate) in fixes)) out.push({ group: 'カード', amount: p.amount }); }
     else out.push({ group: '口座引き落とし', amount: p.amount });
   });
   Object.keys(fixes).forEach(function (k) {
-    if (k.split('|')[1].slice(0, 7) === ym) out.push({ group: 'カード', amount: fixes[k] });
+    var c = k.split('|');
+    if (billYm(c[0], c[1]) === ym) out.push({ group: 'カード', amount: fixes[k] });
   });
   return out;
 }
@@ -709,6 +710,19 @@ function shiftWeekend(y, m, d) {
   return dt.getFullYear() + '/' + pad(dt.getMonth() + 1) + '/' + pad(dt.getDate());
 }
 
+/**
+ * 引き落としを「どの月の分」として数えるか。
+ * 土日でずれた引き落とし（例: 2027/2/27が土曜 → 3/1）は、ずれる前の月（2月）の分にする。
+ */
+function billYm(cardName, payDate) {
+  var card = cardOf(cardName);
+  var m0 = payDate.slice(0, 7);
+  if (!card) return m0;
+  var prev = shiftYm(m0, -1);
+  if (shiftWeekend(+prev.slice(0, 4), +prev.slice(5, 7), Math.min(card.payDay, daysIn(prev))) === payDate) return prev;
+  return m0;
+}
+
 /** 使った日からカードの引き落とし日を出す（サーバーの billingFor と同じ計算） */
 function cardBilling(day, card) {
   var y = +day.slice(0, 4), m = +day.slice(5, 7), d = +day.slice(8, 10);
@@ -783,17 +797,18 @@ function plannedItems() {
       var day = ym + '/' + pad(Math.min(p.day, daysIn(ym)));
       var card = cardOf(p.payment);
       var b = card ? cardBilling(day, card) : { payDate: day, cycle: '' };
-      list.push({ kind: 'サブスク', name: p.name, amount: p.amount, card: card ? card.name : '', payDate: b.payDate, cycle: b.cycle, plan: p, useDay: day });
+      list.push({ kind: 'サブスク', name: p.name, amount: p.amount, card: card ? card.name : '', payDate: b.payDate, cycle: b.cycle, plan: p, useDay: day,
+        billYm: card ? billYm(card.name, b.payDate) : b.payDate.slice(0, 7) });
     }
   });
   plans().inst.forEach(function (p) {
     var card = cardOf(p.payment);
     instAmounts(p).forEach(function (amt, k) {
       var ym = shiftYm(p.first, k);
-      var payDate = card ? shiftWeekend(+ym.slice(0, 4), +ym.slice(5, 7), Math.min(card.payDay, daysIn(ym)))
-        : ym + '/' + pad(Math.min(p.day, daysIn(ym)));
+      var nominal = ym + '/' + pad(Math.min(card ? card.payDay : p.day, daysIn(ym))); // 土日でずれる前の支払日
+      var payDate = card ? shiftWeekend(+ym.slice(0, 4), +ym.slice(5, 7), Math.min(card.payDay, daysIn(ym))) : nominal;
       list.push({ kind: '分割払い', name: p.name + '（' + (k + 1) + '/' + p.count + '回）', amount: amt,
-        card: card ? card.name : '', payDate: payDate, cycle: card ? shiftYm(ym, -card.offset) : '', plan: p, useDay: payDate, k: k });
+        card: card ? card.name : '', payDate: payDate, cycle: card ? shiftYm(ym, -card.offset) : '', plan: p, useDay: nominal, billYm: ym, k: k });
     });
   });
   plannedItems.cache = { plans: PLANS, cards: CARDS, list: list };
@@ -818,15 +833,15 @@ function salaryDate(src, ym) {
  */
 function incomeFlowYm(day) {
   if (!CARDS.length) return day.slice(0, 7);
-  var ym = day.slice(0, 7), best = null;
-  for (var k = 0; k < 2; k++) {
+  var ym = day.slice(0, 7), best = null, bestYm = ym;
+  for (var k = -1; k < 2; k++) {
     var m = shiftYm(ym, k);
     CARDS.forEach(function (c) {
       var pd = shiftWeekend(+m.slice(0, 4), +m.slice(5, 7), Math.min(c.payDay, daysIn(m)));
-      if (pd >= day && (!best || pd < best)) best = pd;
+      if (pd >= day && (!best || pd < best)) { best = pd; bestYm = m; } // 土日でずれた引き落としは、ずれる前の月の分
     });
   }
-  return best ? best.slice(0, 7) : ym;
+  return bestYm;
 }
 
 /** サブスクは何か月先まで取引として出すか */
@@ -844,7 +859,8 @@ function planTx(ym) {
     return true;
   }).map(function (p) {
     return {
-      id: 'plan:' + p.plan.id + ':' + p.useDay, dt: p.useDay + ' 00:00', store: p.name, amount: p.amount, kind: '支出',
+      id: 'plan:' + p.plan.id + ':' + p.useDay, dt: p.useDay + ' 00:00', amount: p.amount, kind: '支出',
+      store: p.name + (p.kind === '分割払い' && p.payDate !== p.useDay ? '（土日のため' + (+p.payDate.slice(5, 7)) + '/' + (+p.payDate.slice(8, 10)) + 'に引き落とし）' : ''),
       category: p.kind, review: false, source: p.kind, manual: false, payment: p.plan.payment, card: p.card,
       payDate: p.payDate, cycle: p.cycle, planned: p,
     };
@@ -874,17 +890,17 @@ function rawFlow(ym, after) {
     }
     if (!isSpend(t) || linked[t.id]) return;
     if (t.card) {
-      if (t.payDate && t.payDate.slice(0, 7) === ym && later(t.payDate) && !((t.card + '|' + t.payDate) in fixes)) cardBuy += t.amount;
+      if (t.payDate && billYm(t.card, t.payDate) === ym && later(t.payDate) && !((t.card + '|' + t.payDate) in fixes)) cardBuy += t.amount;
     } else if (ymOf(t) === ym && later(day)) other += t.amount;
   });
   plannedItems().forEach(function (p) {
-    if (p.payDate.slice(0, 7) !== ym || !later(p.payDate)) return;
+    if (p.billYm !== ym || !later(p.payDate)) return;
     if (p.card && (p.card + '|' + p.payDate) in fixes) return;
     if (p.kind === 'サブスク') subs += p.amount; else inst += p.amount;
   });
   Object.keys(fixes).forEach(function (k) {
     var c = k.split('|');
-    if (c[1].slice(0, 7) === ym && later(c[1])) fixed.push({ card: c[0], payDate: c[1], amount: fixes[k] });
+    if (billYm(c[0], c[1]) === ym && later(c[1])) fixed.push({ card: c[0], payDate: c[1], amount: fixes[k] });
   });
   fixed.sort(function (a, b) { return a.payDate < b.payDate ? -1 : 1; });
   var fixedTotal = fixed.reduce(function (a, f) { return a + f.amount; }, 0);
@@ -1526,7 +1542,7 @@ function callServer(name, args, ok, done) {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '1fb685caf08e'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '32108effef39'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
