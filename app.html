@@ -237,6 +237,24 @@
 
   /* 下から出る入力画面 */
   .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); z-index: 20; }
+  /* メニュー（左上の ☰）と「副業と税金」タブ */
+  .topbar { display: flex; align-items: center; gap: 10px; padding: 4px 0 0; }
+  .menu-btn { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); font-size: 20px; line-height: 1; cursor: pointer; }
+  .topbar-title { font-size: 15px; font-weight: 700; color: var(--text-2); }
+  .drawer-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); z-index: 30; }
+  .drawer { position: fixed; top: 0; left: 0; bottom: 0; width: min(78vw, 280px); z-index: 31; background: var(--surface);
+    border-right: 1px solid var(--border); padding: calc(env(safe-area-inset-top, 0px) + 16px) 12px 16px; }
+  .drawer h3 { font-size: 13px; color: var(--text-2); margin: 4px 8px 10px; font-weight: 600; }
+  .drawer button { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text);
+    font-size: 16px; padding: 14px 12px; border-radius: 12px; cursor: pointer; }
+  .drawer button.on { background: var(--accent-soft); font-weight: 700; }
+  .judge { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-top: 8px; }
+  .judge .j-label { font-size: 13px; color: var(--text-2); }
+  .judge .j-value { font-size: 15px; font-weight: 700; margin-top: 2px; }
+  .judge.ok .j-value { color: var(--income); }
+  .judge.warn .j-value { color: #d07a1a; }
+  .judge .j-note { font-size: 12px; color: var(--text-2); margin-top: 4px; }
   .sheet {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; max-height: 92vh; overflow-y: auto;
     background: var(--surface); border-radius: 20px 20px 0 0; border-top: 1px solid var(--border);
@@ -305,6 +323,11 @@
   <button class="btn primary" id="setup-save" type="button">保存して開く</button>
 </div>
 <div class="wrap" id="main">
+  <div class="topbar">
+    <button class="menu-btn" id="menu-btn" type="button" aria-label="メニュー">☰</button>
+    <div class="topbar-title" id="view-title">家計簿</div>
+  </div>
+  <div id="view-home">
   <header>
     <button class="nav-btn" id="prev" aria-label="前の月">‹</button>
     <div class="month-pick">
@@ -373,7 +396,16 @@
   </section>
 
   <div class="foot">開いた時点のデータです<br><button class="refresh-btn" id="refresh" type="button">最新にする</button></div>
+  </div>
+  <div id="view-side" hidden></div>
 </div>
+
+<div class="drawer-back" id="drawer-back" hidden></div>
+<nav class="drawer" id="drawer" hidden aria-label="メニュー">
+  <h3>メニュー</h3>
+  <button type="button" data-view="home">💴 家計簿</button>
+  <button type="button" data-view="side">📊 副業と税金</button>
+</nav>
 
 <button class="fab" id="fab" aria-label="手入力で追加">＋</button>
 <div class="backdrop" id="backdrop" hidden></div>
@@ -390,7 +422,7 @@ var CATEGORIES = [];
 var PLANS = null;
 var PAY_BANK = '口座';
 /** 給料の入金元（「その他」を選ぶと名前を入れられる） */
-var SALARY_SOURCES = ['ローソン', 'YouTube', 'Amazonアソシエイト'];
+var SALARY_SOURCES = ['ローソン', 'YouTube', 'Amazonアソシエイト', '案件'];
 var SALARY_CATEGORY = '給料';
 /** 入金日のきまり。'last-weekday' は月の最終日（土日なら前の金曜日） */
 var SALARY_DAYS = { 'ローソン': 'last-weekday', 'YouTube': 25, 'Amazonアソシエイト': 18 };
@@ -1061,6 +1093,7 @@ function savePr(btn) {
     document.getElementById('f-amount').value = '';
     renderPrList(res);
     toast((name || '案件の商品') + ' ' + yen(+amount) + ' を副業シートに入れました');
+    if (currentView === 'side') loadSide();
   }, function () { btn.disabled = false; });
 }
 
@@ -1070,6 +1103,7 @@ function deletePr(btn) {
   callServer('deletePrItemFromDashboard', [btn.getAttribute('data-key')], function (res) {
     renderPrList(res);
     toast('消しました');
+    if (currentView === 'side') loadSide();
   }, function () { btn.disabled = false; });
 }
 
@@ -1144,11 +1178,12 @@ function saveBillFix(btn, clear) {
 }
 
 /** 給料を入れる */
-function openSalary() {
+function openSalary(firstSrc) {
+  if (typeof firstSrc !== 'string' || SALARY_SOURCES.indexOf(firstSrc) < 0) firstSrc = SALARY_SOURCES[0];
   var d = new Date();
   var html =
     '<h3>給料を入れる</h3><div class="sub">振り込まれる日（予定でもOK）と金額を入れてください</div>' +
-    '<div class="field"><span class="label">入金元</span>' + choicesHtml('source', SALARY_SOURCES.concat(['その他']), SALARY_SOURCES[0]) +
+    '<div class="field"><span class="label">入金元</span>' + choicesHtml('source', SALARY_SOURCES.concat(['その他']), firstSrc) +
     '<input class="input" id="f-source-other" placeholder="その他の入金元の名前" autocomplete="off" style="margin-top:8px"></div>' +
     '<div class="field"><label for="f-amount">金額（円）</label>' +
     '<input class="input big num" id="f-amount" inputmode="numeric" pattern="[0-9]*" placeholder="0" autocomplete="off"></div>' +
@@ -1207,6 +1242,7 @@ function saveSalary(btn) {
     state.ym = fy;
     render();
     toast(src + ' ' + yen(tx.amount) + ' を入れました' + (fy !== tx.dt.slice(0, 7) ? '（' + (+fy.slice(5, 7)) + '月の分）' : ''));
+    if (currentView === 'side') setTimeout(loadSide, 300); // 副業シートにも書き込まれる
   }, function () { btn.disabled = false; });
 }
 
@@ -1651,6 +1687,120 @@ function callServer(name, args, ok, done) {
     .catch(fail);
 }
 
+/* ---------- メニューと「副業と税金」タブ ---------- */
+
+var VIEW_TITLES = { home: '家計簿', side: '副業と税金' };
+var currentView = 'home';
+
+function toggleDrawer(open) {
+  document.getElementById('drawer').hidden = !open;
+  document.getElementById('drawer-back').hidden = !open;
+  if (open) [].forEach.call(document.querySelectorAll('#drawer [data-view]'), function (b) {
+    b.classList.toggle('on', b.getAttribute('data-view') === currentView);
+  });
+}
+
+function showView(v) {
+  currentView = VIEW_TITLES[v] ? v : 'home';
+  document.getElementById('view-home').hidden = currentView !== 'home';
+  document.getElementById('view-side').hidden = currentView !== 'side';
+  document.getElementById('fab').hidden = currentView !== 'home';
+  document.getElementById('view-title').textContent = VIEW_TITLES[currentView];
+  try { localStorage.setItem('kakeibo-view', currentView); } catch (e) { /* 保存できなくても動く */ }
+  window.scrollTo(0, 0);
+  if (currentView === 'side') loadSide();
+}
+
+function loadSide() {
+  var box = document.getElementById('view-side');
+  if (!loadSide.data) box.innerHTML = '<section class="card"><div class="sub">副業シートを読み込み中…</div></section>';
+  callServer('sideBizOverviewFromDashboard', [], function (d) { loadSide.data = d; renderSide(d); }, function (failed) {
+    if (failed && !loadSide.data) box.innerHTML = '<section class="card"><div class="sub">副業シートを読み込めませんでした。少し待って開き直してください</div></section>';
+  });
+}
+
+/** 判定の文から、だいじょうぶ（ok）／やることがある（warn）を決める */
+function judgeClass(text) {
+  if (/不要|範囲内|目安内|対象外/.test(text)) return 'ok';
+  if (/必要|義務|超え|超過|外れ|対象/.test(text)) return 'warn';
+  return '';
+}
+
+function renderSide(d) {
+  var box = document.getElementById('view-side');
+  var row = function (cls, label, v) {
+    return '<div class="flow-row ' + cls + '"><span>' + esc(label) + '</span><span class="num">' + (typeof v === 'number' ? (v < 0 ? '−' + yen(-v) : yen(v)) : esc(v)) + '</span></div>';
+  };
+  var md = function (day) { return day ? (+day.slice(5, 7)) + '/' + (+day.slice(8, 10)) : ''; };
+  var salaryTotal = d.salary.reduce(function (a, s) { return a + s.used; }, 0);
+  var byKubun = {}, sideTotal = 0;
+  d.income.forEach(function (it) { byKubun[it.kubun] = (byKubun[it.kubun] || 0) + it.amount; sideTotal += it.amount; });
+  var expTotal = d.expenses.reduce(function (a, e) { return a + e.booked; }, 0);
+  var guessed = d.salary.filter(function (s) { return s.actual === null; }).length;
+
+  var html = '<section class="card"><div class="hero-label">' + d.year + '年の収入の合計（バイト＋副業）</div>' +
+    '<div class="hero-value num">' + yen(salaryTotal + sideTotal) + '</div>' +
+    row('head', 'バイトの給料（年間）', salaryTotal) +
+    (guessed ? '<div class="flow-row item"><span>まだ入れていない' + guessed + 'か月は、入れた月の平均で見込み</span></div>' : '') +
+    row('head', '副業の収益（合計）', sideTotal);
+  var order = ['案件(お金)', '案件(現物)', 'YouTube', 'アフィリエイト'];
+  Object.keys(byKubun).sort(function (a, b) {
+    var ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  }).forEach(function (k) {
+    var label = k === '案件(現物)' ? '案件でもらった商品（時価）' : k === '案件(お金)' ? '案件のお金' : k;
+    html += row('item', label, byKubun[k]);
+  });
+  html += row('item', '経費（按分後）', -expTotal) + '</section>';
+
+  // 判定（副業シートの「サマリー」の計算をそのまま出す）
+  var calc = [], judges = [], afterJudge = false;
+  d.summary.forEach(function (s) {
+    if (s.label === '判定結果') { afterJudge = true; return; }
+    (afterJudge ? judges : calc).push(s);
+  });
+  html += '<section class="card"><h2>やること・判定</h2>' +
+    '<div class="judge"><div class="j-label">年末調整</div><div class="j-value">ローソン（勤務先）がやってくれる</div>' +
+    '<div class="j-note">勤務先から配られる書類を出せばOK。年末調整はバイトの給料だけで、副業の収益は入らない（副業は下の「確定申告」「住民税の申告」で判定）</div></div>';
+  judges.forEach(function (j) {
+    html += '<div class="judge ' + judgeClass(j.value) + '"><div class="j-label">' + esc(j.label) + '</div>' +
+      '<div class="j-value">' + esc(j.value) + '</div>' + (j.note ? '<div class="j-note">' + esc(j.note) + '</div>' : '') + '</div>';
+  });
+  html += '<div class="hint">判定は副業シートの「サマリー」の計算をそのまま出しています。税金のきまりは変わることがあるので、最終的には税務署・市役所で確認してください</div></section>';
+
+  html += '<section class="card"><h2>所得の計算</h2>';
+  calc.forEach(function (c) { html += row('item', c.label, c.value); });
+  html += '</section>';
+
+  html += '<section class="card"><h2>副業の収益（' + d.income.length + '件）</h2>';
+  d.income.forEach(function (it) {
+    var name = it.kubun === '案件(現物)' ? '案件の商品' + (it.memo.indexOf(' / ') >= 0 ? '：' + it.memo.slice(it.memo.indexOf(' / ') + 3) : '') : it.item;
+    html += row('item', md(it.day) + ' ' + name, it.amount);
+  });
+  if (!d.income.length) html += '<div class="sub">まだありません</div>';
+  html += '<div class="flow-actions"><button class="btn" type="button" id="side-pr">＋ 案件でもらった商品</button>' +
+    '<button class="btn" type="button" id="side-salary">＋ 副業のお金を入れる</button></div>' +
+    '<div class="hint">YouTube・アフィリエイト・案件のお金は、家計簿の「給料を入れる」から入れると副業シートにも自動で入ります</div></section>';
+
+  html += '<section class="card"><h2>経費（' + d.expenses.length + '件）</h2>';
+  d.expenses.forEach(function (e) {
+    html += row('item', md(e.day) + ' ' + e.item + '（' + yen(e.amount) + ' × ' + e.ratio + '）', e.booked);
+  });
+  if (!d.expenses.length) html += '<div class="sub">まだありません</div>';
+  html += '<div class="hint">経費は副業シートの「経費」に直接入れてください</div></section>';
+
+  html += '<section class="card"><h2>バイトの給料（月ごと）</h2>';
+  d.salary.forEach(function (s) { html += row('item', s.month + (s.actual === null ? '（見込み）' : ''), s.used); });
+  html += '</section>';
+
+  html += '<div class="foot"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">副業シートを開く</a><br>' +
+    '<button class="refresh-btn" id="side-refresh" type="button">最新にする</button></div>';
+  box.innerHTML = html;
+  document.getElementById('side-refresh').onclick = loadSide;
+  document.getElementById('side-pr').onclick = openPr;
+  document.getElementById('side-salary').onclick = function () { openSalary('YouTube'); };
+}
+
 /* ---------- Claude 用のまとめシート ---------- */
 
 /** 家計簿の計算結果を、Claude などが読みやすい表にする */
@@ -1799,7 +1949,7 @@ function scheduleSummary() {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '1797e1d02df9'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '8e1e666528f0'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
@@ -1851,7 +2001,16 @@ function loadConfig() {
 
 function showOnly(id) {
   ['loading', 'setup', 'main'].forEach(function (x) { document.getElementById(x).hidden = x !== id; });
-  document.getElementById('fab').hidden = id !== 'main';
+  document.getElementById('fab').hidden = id !== 'main' || currentView !== 'home';
+}
+
+/** 前に開いていたタブで開く（最初の1回だけ） */
+function restoreView() {
+  if (restoreView.done) return;
+  restoreView.done = true;
+  var v = null;
+  try { v = localStorage.getItem('kakeibo-view'); } catch (e) { /* 読めなければ家計簿 */ }
+  if (v === 'side') showView('side');
 }
 
 function showSetup(message) {
@@ -1873,6 +2032,8 @@ function loadRemote(quiet) {
       loadRemote.at = Date.now();
       showOnly('main');
       render();
+      restoreView();
+      if (currentView === 'side' && quiet) loadSide();
     })
     .catch(function (err) {
       if (quiet) { toast('読み込めませんでした'); return; }
@@ -1882,7 +2043,7 @@ function loadRemote(quiet) {
 }
 
 function start() {
-  if (TX) { render(); return; } // Apps Script の画面（データが埋め込まれている）
+  if (TX) { render(); restoreView(); return; } // Apps Script の画面（データが埋め込まれている）
   var c = loadConfig();
   if (!c) { showSetup(''); return; }
   API = c.api; VIEW_KEY = c.key;
@@ -2111,6 +2272,14 @@ document.getElementById('open-salary').addEventListener('click', openSalary);
 document.getElementById('open-plans').addEventListener('click', openPlans);
 document.getElementById('open-accounts').addEventListener('click', openAccounts);
 document.getElementById('open-pr').addEventListener('click', openPr);
+document.getElementById('menu-btn').addEventListener('click', function () { toggleDrawer(true); });
+document.getElementById('drawer-back').addEventListener('click', function () { toggleDrawer(false); });
+document.getElementById('drawer').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-view]');
+  if (!b) return;
+  toggleDrawer(false);
+  showView(b.getAttribute('data-view'));
+});
 document.getElementById('backdrop').addEventListener('click', closeSheet);
 document.getElementById('fab').addEventListener('click', openAdd);
 document.getElementById('list').addEventListener('click', function (e) {
