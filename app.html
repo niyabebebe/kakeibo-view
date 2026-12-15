@@ -331,6 +331,7 @@
       <button class="btn primary" id="open-salary" type="button">＋ 給料を入れる</button>
       <button class="btn" id="open-plans" type="button">サブスク・分割払い</button>
       <button class="btn" id="open-accounts" type="button">口座残高</button>
+      <button class="btn" id="open-pr" type="button">案件でもらった商品</button>
     </div>
     <div class="hint">カードは「この月に引き落とされる金額」で数えています（使った月ではなく、口座から出ていく月）</div>
     <div class="hint" id="summary-status"></div>
@@ -1010,6 +1011,66 @@ function renderFlow(ym) {
   if (f.inst) html += row('item', '分割払い', f.inst);
   if (f.other) html += row('item', '現金・楽天ペイなど', f.other);
   document.getElementById('flow-rows').innerHTML = html;
+}
+
+/**
+ * 案件でもらった商品（現物支給）を副業シートの「収入(副業)」に入れる。
+ * お金は動かないので、家計簿の「月のお金」には入れない。
+ */
+function openPr() {
+  var d = new Date();
+  var html = '<h3>案件でもらった商品</h3>' +
+    '<div class="sub">副業シートの「収入(副業)」に「案件(現物)・時価で計上」として入れます（お金は動かないので、家計簿の月のお金には入りません）</div>' +
+    '<div class="field"><label for="f-pr-name">商品名・案件名</label><input class="input" id="f-pr-name" placeholder="例: ワイヤレスイヤホン" autocomplete="off"></div>' +
+    '<div class="field"><label for="f-amount">時価（円）</label>' +
+    '<input class="input big num" id="f-amount" inputmode="numeric" pattern="[0-9]*" placeholder="0" autocomplete="off">' +
+    '<div class="sub" style="margin-top:6px">Amazonなどで売っている値段を入れてください</div></div>' +
+    '<div class="field"><label for="f-date">もらった日</label>' +
+    '<input class="input" type="date" id="f-date" value="' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '"></div>' +
+    '<div class="actions"><button class="btn" data-act="close">やめる</button><button class="btn primary" data-act="save-pr">入れる</button></div>' +
+    '<div id="pr-list" class="sub" style="margin-top:16px">読み込み中…</div>';
+  openSheet(html, { mode: 'pr' });
+  callServer('listPrItemsFromDashboard', [], renderPrList, function (failed) {
+    if (failed) { var el = document.getElementById('pr-list'); if (el) el.textContent = ''; }
+  });
+  setTimeout(function () { var a = document.getElementById('f-pr-name'); if (a) a.focus(); }, 50);
+}
+
+function renderPrList(res) {
+  var el = document.getElementById('pr-list');
+  if (!el || !res) return;
+  renderPrList.last = res;
+  var md = function (day) { return day ? (+day.slice(5, 7)) + '/' + (+day.slice(8, 10)) : ''; };
+  var html = '<div class="flow-row head"><span>' + res.year + '年にもらった商品（' + res.items.length + '件）</span><span class="num">' + yen(res.total) + '</span></div>';
+  res.items.forEach(function (it) {
+    html += '<div class="flow-row item"><span>' + esc(md(it.day) + ' ' + (it.name || '（名前なし）')) +
+      (it.key ? ' <button class="small-btn" data-act="delete-pr" data-key="' + esc(it.key) + '" type="button">消す</button>' : '') +
+      '</span><span class="num">' + yen(it.amount) + '</span></div>';
+  });
+  if (!res.items.length) html += '<div class="flow-row item"><span>まだありません</span></div>';
+  el.innerHTML = html;
+}
+
+function savePr(btn) {
+  var amount = document.getElementById('f-amount').value.replace(/[^\d]/g, '');
+  if (!amount || +amount <= 0) { alert('時価（円）を入れてください'); return; }
+  var name = document.getElementById('f-pr-name').value.trim();
+  btn.disabled = true;
+  callServer('addPrItemFromDashboard', [{ date: document.getElementById('f-date').value, name: name, amount: +amount }], function (res) {
+    document.getElementById('f-pr-name').value = '';
+    document.getElementById('f-amount').value = '';
+    renderPrList(res);
+    toast((name || '案件の商品') + ' ' + yen(+amount) + ' を副業シートに入れました');
+  }, function () { btn.disabled = false; });
+}
+
+function deletePr(btn) {
+  if (!confirm('この商品を副業シートから消しますか？')) return;
+  btn.disabled = true;
+  callServer('deletePrItemFromDashboard', [btn.getAttribute('data-key')], function (res) {
+    renderPrList(res);
+    toast('消しました');
+  }, function () { btn.disabled = false; });
 }
 
 /** 口座残高を入れる */
@@ -1738,7 +1799,7 @@ function scheduleSummary() {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '9a2079a89739'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '1797e1d02df9'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
@@ -2036,6 +2097,8 @@ document.getElementById('sheet').addEventListener('click', function (e) {
   if (act === 'delete-plan') deletePlan(a);
   if (act === 'add-account') addAccountRow();
   if (act === 'save-accounts') saveAccounts(a);
+  if (act === 'save-pr') savePr(a);
+  if (act === 'delete-pr') deletePr(a);
   if (act === 'save-bill') saveBillFix(a, false);
   if (act === 'clear-bill') saveBillFix(a, true);
   if (act === 'to-inst') {
@@ -2047,6 +2110,7 @@ document.getElementById('sheet').addEventListener('click', function (e) {
 document.getElementById('open-salary').addEventListener('click', openSalary);
 document.getElementById('open-plans').addEventListener('click', openPlans);
 document.getElementById('open-accounts').addEventListener('click', openAccounts);
+document.getElementById('open-pr').addEventListener('click', openPr);
 document.getElementById('backdrop').addEventListener('click', closeSheet);
 document.getElementById('fab').addEventListener('click', openAdd);
 document.getElementById('list').addEventListener('click', function (e) {
