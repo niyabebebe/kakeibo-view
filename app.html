@@ -122,10 +122,10 @@
     border: 1px solid var(--glass-border);
     box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
   }
-  .gbtn, .tab, .fab, .btn, .chip, .choice, .small-btn, .qa, .refresh-btn, .review-link, .cal-d, .bill, .cat-row, .plan-row, .tx, .mini-tx {
+  .gbtn, .tab, .fab, .btn, .chip, .choice, .small-btn, .refresh-btn, .review-link, .cal-d, .bill, .cat-row, .plan-row, .tx, .mini-tx {
     transition: transform .14s ease, background-color .2s ease, opacity .2s ease;
   }
-  .gbtn:active, .tab:active, .fab:active, .btn:active, .chip:active, .choice:active, .small-btn:active, .qa:active,
+  .gbtn:active, .tab:active, .fab:active, .btn:active, .chip:active, .choice:active, .small-btn:active,
   .refresh-btn:active, .review-link:active { transform: scale(.96); }
   .cal-d:active, .bill:active, .cat-row:active, .plan-row:active, .tx:active, .mini-tx:active { transform: scale(.98); }
 
@@ -181,18 +181,31 @@
   .flow-actions .btn { flex: 1 1 auto; min-height: 44px; font-size: 14px; }
 
   /* クイック操作（ホーム） */
-  .qa-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0 16px; }
-  .qa { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 2px 0; border: 0; background: none;
-    color: var(--text); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.2; cursor: pointer; text-align: center;
-    white-space: nowrap; }
-  .qa .qa-ic { width: 58px; height: 58px; border-radius: 9999px; display: grid; place-items: center; color: #fff;
-    border: 1px solid rgba(255, 255, 255, .35);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px var(--qa-glow, rgba(0, 0, 0, .12)); }
-  .qa .qa-ic svg { width: 26px; height: 26px; }
-  .qa.c-salary { --qa-glow: rgba(52, 199, 89, .30); }   .qa.c-salary .qa-ic  { background: linear-gradient(160deg, #4ADE80, #16A34A); }
-  .qa.c-plans  { --qa-glow: rgba(175, 82, 222, .28); }  .qa.c-plans .qa-ic   { background: linear-gradient(160deg, #C084FC, #8B5CF6); }
-  .qa.c-bank   { --qa-glow: rgba(0, 122, 255, .28); }   .qa.c-bank .qa-ic    { background: linear-gradient(160deg, #60A5FA, #2563EB); }
-  .qa.c-pr     { --qa-glow: rgba(255, 149, 0, .30); }   .qa.c-pr .qa-ic      { background: linear-gradient(160deg, #FDBA74, #F97316); }
+  /* ＋ボタンから出る追加メニュー */
+  .add-back { position: fixed; inset: 0; z-index: 15; background: rgba(0, 0, 0, .12); }
+  .add-menu { position: fixed; z-index: 16; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
+    width: min(300px, calc(100vw - 32px)); padding: 8px; border-radius: 26px; display: flex; flex-direction: column; gap: 2px;
+    background: var(--glass-strong); border: 1px solid var(--glass-border);
+    -webkit-backdrop-filter: blur(26px) saturate(190%); backdrop-filter: blur(26px) saturate(190%);
+    box-shadow: inset 0 1px 0 var(--glass-hi), 0 18px 48px rgba(0, 0, 0, .22);
+    transform-origin: 90% 100%; animation: am-in .18s ease-out; }
+  @media (min-width: 680px) { .add-menu { right: calc(50vw - 320px + 16px); } }
+  @keyframes am-in { from { opacity: 0; transform: scale(.85) translateY(10px); } to { opacity: 1; transform: none; } }
+  .am { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px; border: 0; border-radius: 18px;
+    background: none; color: var(--text); font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; }
+  .am:active { background: var(--accent-soft); transform: scale(.97); }
+  .am-t { display: flex; flex-direction: column; line-height: 1.3; }
+  .am-t small { font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+  .am-ic { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 9999px; display: grid; place-items: center; color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45); }
+  .am-ic svg { width: 21px; height: 21px; }
+  .am.c-manual .am-ic { background: linear-gradient(160deg, #67E8F9, #0EA5E9); }
+  .am.c-salary .am-ic { background: linear-gradient(160deg, #4ADE80, #16A34A); }
+  .am.c-plans .am-ic  { background: linear-gradient(160deg, #C084FC, #8B5CF6); }
+  .am.c-bank .am-ic   { background: linear-gradient(160deg, #60A5FA, #2563EB); }
+  .am.c-pr .am-ic     { background: linear-gradient(160deg, #FDBA74, #F97316); }
+  .fab-plus { display: inline-block; transition: transform .2s ease; }
+  .fab[aria-expanded="true"] .fab-plus { transform: rotate(45deg); }
   .sync-status { font-size: 11px; color: var(--text-3); text-align: center; margin-top: 6px; }
   .sync-status:empty { display: none; }
 
@@ -471,12 +484,6 @@
         <button class="review-link" id="uncat-link" hidden></button>
       </section>
 
-      <nav class="qa-grid" aria-label="入力">
-        <button class="qa c-salary" id="open-salary" type="button"><span class="qa-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg></span>給料</button>
-        <button class="qa c-plans" id="open-plans" type="button"><span class="qa-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.5"/><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13"/><path d="M7 21.5L3.5 18 7 14.5"/><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13"/></svg></span>サブスク</button>
-        <button class="qa c-bank" id="open-accounts" type="button"><span class="qa-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5 10v7.5M9.5 10v7.5M14.5 10v7.5M19 10v7.5"/><path d="M3 20.5h18"/></svg></span>口座残高</button>
-        <button class="qa c-pr" id="open-pr" type="button"><span class="qa-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v7.5h14v-7.5M12 8.5V20"/><path d="M12 8.5c-1.5-3.5-5.5-4-5.5-1.5 0 1.5 2.5 1.5 5.5 1.5zM12 8.5c1.5-3.5 5.5-4 5.5-1.5 0 1.5-2.5 1.5-5.5 1.5z"/></svg></span>案件の商品</button>
-      </nav>
 
       <section class="card">
         <h2>カテゴリ別（タップで明細を絞り込み）</h2>
@@ -545,9 +552,18 @@
       <button class="tab" type="button" role="tab" data-tab="list" aria-selected="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17.5" r="1"/></svg>明細</button>
     </div>
-    <button class="fab" id="fab" type="button" aria-label="手入力で追加">＋</button>
+    <button class="fab" id="fab" type="button" aria-label="追加" aria-haspopup="menu" aria-expanded="false"><span class="fab-plus">＋</span></button>
   </div>
 </nav>
+
+<div class="add-back" id="add-back" hidden></div>
+<div class="add-menu" id="add-menu" role="menu" hidden>
+  <button class="am c-manual" id="add-manual" type="button" role="menuitem"><span class="am-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></span><span class="am-t">手入力で追加<small>現金で払ったものなど</small></span></button>
+  <button class="am c-salary" id="open-salary" type="button" role="menuitem"><span class="am-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg></span><span class="am-t">給料を入れる<small>バイト・副業の収入</small></span></button>
+  <button class="am c-plans" id="open-plans" type="button" role="menuitem"><span class="am-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.5"/><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13"/><path d="M7 21.5L3.5 18 7 14.5"/><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13"/></svg></span><span class="am-t">サブスク・分割払い</span></button>
+  <button class="am c-bank" id="open-accounts" type="button" role="menuitem"><span class="am-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5 10v7.5M9.5 10v7.5M14.5 10v7.5M19 10v7.5"/><path d="M3 20.5h18"/></svg></span><span class="am-t">口座残高</span></button>
+  <button class="am c-pr" id="open-pr" type="button" role="menuitem"><span class="am-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v7.5h14v-7.5M12 8.5V20"/><path d="M12 8.5c-1.5-3.5-5.5-4-5.5-1.5 0 1.5 2.5 1.5 5.5 1.5zM12 8.5c1.5-3.5 5.5-4 5.5-1.5 0 1.5-2.5 1.5-5.5 1.5z"/></svg></span><span class="am-t">案件でもらった商品</span></button>
+</div>
 
 <div class="drawer-back" id="drawer-back" hidden></div>
 <nav class="drawer" id="drawer" hidden aria-label="メニュー">
@@ -1849,6 +1865,13 @@ var currentTab = 'home';
 
 function saveUiPref(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 保存できなくても動く */ } }
 
+/** ＋ボタンの追加メニューを開け閉めする */
+function toggleAddMenu(open) {
+  document.getElementById('add-menu').hidden = !open;
+  document.getElementById('add-back').hidden = !open;
+  document.getElementById('fab').setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
 function toggleDrawer(open) {
   document.getElementById('drawer').hidden = !open;
   document.getElementById('drawer-back').hidden = !open;
@@ -1886,6 +1909,7 @@ function showView(v, fromTab) {
   document.getElementById('view-home').hidden = side;
   document.getElementById('view-side').hidden = !side;
   document.getElementById('fab').hidden = side;
+  if (side) toggleAddMenu(false);
   document.getElementById('month-pill').hidden = side;
   document.getElementById('view-title').hidden = !side;
   var sb = document.getElementById('side-btn');
@@ -2135,7 +2159,7 @@ function scheduleSummary() {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '32e7e04ec377'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = 'afc0d349bc3a'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
@@ -2482,7 +2506,13 @@ document.getElementById('view-home').addEventListener('click', function (e) {
   if (b) setTab(b.getAttribute('data-goto'));
 });
 document.getElementById('backdrop').addEventListener('click', closeSheet);
-document.getElementById('fab').addEventListener('click', openAdd);
+document.getElementById('fab').addEventListener('click', function () { toggleAddMenu(document.getElementById('add-menu').hidden); });
+document.getElementById('add-back').addEventListener('click', function () { toggleAddMenu(false); });
+document.getElementById('add-menu').addEventListener('click', function (e) {
+  if (e.target.closest('.am')) toggleAddMenu(false); // 選んだらメニューを閉じる（中身は各ボタンの処理で開く）
+});
+document.getElementById('add-manual').addEventListener('click', openAdd);
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') toggleAddMenu(false); });
 document.getElementById('list').addEventListener('click', function (e) {
   if (e.target.closest('select')) return; // 支払い方法の選択欄はそのまま
   var row = e.target.closest('.tx');
