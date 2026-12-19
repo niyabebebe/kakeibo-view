@@ -181,13 +181,20 @@
   .flow-actions .btn { flex: 1 1 auto; min-height: 44px; font-size: 14px; }
 
   /* クイック操作（ホーム） */
-  .qa-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .qa { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px 10px; border-radius: 20px;
-    border: 1px solid var(--border); background: var(--tile); color: var(--text); font: inherit; font-size: 11.5px; font-weight: 600;
-    line-height: 1.3; cursor: pointer; text-align: center; }
-  .qa .qa-ic { width: 38px; height: 38px; border-radius: 9999px; display: grid; place-items: center; font-size: 19px;
-    background: var(--accent-soft); }
-  .qa.primary .qa-ic { background: var(--accent); color: var(--on-accent); }
+  .qa-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0 16px; }
+  .qa { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 2px 0; border: 0; background: none;
+    color: var(--text); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.2; cursor: pointer; text-align: center;
+    white-space: nowrap; }
+  .qa .qa-ic { width: 58px; height: 58px; border-radius: 9999px; display: grid; place-items: center; color: #fff;
+    border: 1px solid rgba(255, 255, 255, .35);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px var(--qa-glow, rgba(0, 0, 0, .12)); }
+  .qa .qa-ic svg { width: 26px; height: 26px; }
+  .qa.c-salary { --qa-glow: rgba(52, 199, 89, .30); }   .qa.c-salary .qa-ic  { background: linear-gradient(160deg, #4ADE80, #16A34A); }
+  .qa.c-plans  { --qa-glow: rgba(175, 82, 222, .28); }  .qa.c-plans .qa-ic   { background: linear-gradient(160deg, #C084FC, #8B5CF6); }
+  .qa.c-bank   { --qa-glow: rgba(0, 122, 255, .28); }   .qa.c-bank .qa-ic    { background: linear-gradient(160deg, #60A5FA, #2563EB); }
+  .qa.c-pr     { --qa-glow: rgba(255, 149, 0, .30); }   .qa.c-pr .qa-ic      { background: linear-gradient(160deg, #FDBA74, #F97316); }
+  .sync-status { font-size: 11px; color: var(--text-3); text-align: center; margin-top: 6px; }
+  .sync-status:empty { display: none; }
 
   .day-pie { display: flex; align-items: center; gap: 14px; margin: 8px 0 4px; }
   .donut { width: 92px; height: 92px; flex: 0 0 auto; }
@@ -464,15 +471,12 @@
         <button class="review-link" id="uncat-link" hidden></button>
       </section>
 
-      <section class="card">
-        <div class="qa-grid">
-          <button class="qa primary" id="open-salary" type="button"><span class="qa-ic">＋</span>給料を<br>入れる</button>
-          <button class="qa" id="open-plans" type="button"><span class="qa-ic">🔁</span>サブスク・<br>分割払い</button>
-          <button class="qa" id="open-accounts" type="button"><span class="qa-ic">🏦</span>口座残高</button>
-          <button class="qa" id="open-pr" type="button"><span class="qa-ic">🎁</span>案件の<br>商品</button>
-        </div>
-        <div class="hint" id="summary-status"></div>
-      </section>
+      <nav class="qa-grid" aria-label="入力">
+        <button class="qa c-salary" id="open-salary" type="button"><span class="qa-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg></span>給料</button>
+        <button class="qa c-plans" id="open-plans" type="button"><span class="qa-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.5"/><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13"/><path d="M7 21.5L3.5 18 7 14.5"/><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13"/></svg></span>サブスク</button>
+        <button class="qa c-bank" id="open-accounts" type="button"><span class="qa-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5 10v7.5M9.5 10v7.5M14.5 10v7.5M19 10v7.5"/><path d="M3 20.5h18"/></svg></span>口座残高</button>
+        <button class="qa c-pr" id="open-pr" type="button"><span class="qa-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v7.5h14v-7.5M12 8.5V20"/><path d="M12 8.5c-1.5-3.5-5.5-4-5.5-1.5 0 1.5 2.5 1.5 5.5 1.5zM12 8.5c1.5-3.5 5.5-4 5.5-1.5 0 1.5-2.5 1.5-5.5 1.5z"/></svg></span>案件の商品</button>
+      </nav>
 
       <section class="card">
         <h2>カテゴリ別（タップで明細を絞り込み）</h2>
@@ -523,7 +527,7 @@
       </section>
     </div>
 
-    <div class="foot">開いた時点のデータです<br><button class="refresh-btn" id="refresh" type="button">最新にする</button></div>
+    <div class="foot">開いた時点のデータです<br><button class="refresh-btn" id="refresh" type="button">最新にする</button><div class="sync-status" id="summary-status"></div></div>
   </div>
   <div id="view-side" hidden></div>
 </div>
@@ -2109,14 +2113,14 @@ function scheduleSummary() {
     var ok = function (res) {
       if (res === false) { say('Claude用まとめ: 混んでいたので次に開いたときに書き出します'); return; }
       scheduleSummary.last = body;
-      say('Claude用まとめ（スプレッドシート）を書き出しました ' + time);
+      say('Claude用まとめを更新 ' + time);
     };
     var ng = function (err) {
       var msg = err && err.message ? err.message : String(err);
       say('Claude用まとめを書き出せませんでした: ' + msg);
       logToServer('まとめの書き出し: ' + msg);
     };
-    say('Claude用まとめを書き出しています…');
+    say('Claude用まとめを更新中…');
     if (typeof google !== 'undefined' && google.script) {
       google.script.run.withSuccessHandler(ok).withFailureHandler(ng).saveSummaryFromDashboard(VIEW_KEY, rows);
     } else if (API) {
@@ -2131,7 +2135,7 @@ function scheduleSummary() {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = '6e06e9e45978'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = '32e7e04ec377'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
