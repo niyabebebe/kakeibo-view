@@ -1290,6 +1290,7 @@ function openAccounts() {
     'ずれてきたら今の残高を入れ直してください（時点は今日になります）</div>' +
     '<div id="acc-rows">' + list.map(rowHtml).join('') + '</div>' +
     '<button class="small-btn" data-act="add-account" type="button">＋ 口座を追加</button>' +
+    '<div class="sub" style="margin-top:8px">財布の現金・楽天ペイ・PayPayの残高も、それぞれ「口座」として入れてください。入れないと、現金や楽天ペイで払った分が銀行から引かれる計算になり、手元のお金とずれます</div>' +
     '<div class="sub" style="margin-top:8px">口座を消すときは名前を空にして保存してください</div>' +
     '<div class="actions"><button class="btn" data-act="close">やめる</button><button class="btn primary" data-act="save-accounts">保存</button></div>';
   openSheet(html, { mode: 'accounts' });
@@ -2159,7 +2160,7 @@ function scheduleSummary() {
 /* ---------- GitHub Pages 版: 設定と読み込み ---------- */
 
 var API = null; // Webアプリの URL（…/exec）
-var WEB_VERSION = 'afc0d349bc3a'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
+var WEB_VERSION = 'db4d77056461'; // GitHub Pages 版の版の番号（scripts/build-web.js が入れる）
 
 /**
  * GitHub Pages の画面は iPhone に残りやすいので、新しい版が出ていたら読み込み直す。
